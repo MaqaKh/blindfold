@@ -2,7 +2,8 @@ name: release
 
 # Builds on every v* tag. Publishing to PyPI uses trusted publishing:
 # register this repo and workflow as a trusted publisher on PyPI first,
-# and create a "pypi" environment in the repo settings.
+# then set the repository variable PUBLISH_TO_PYPI to true. Until then the
+# publish job is skipped and the tag only builds and checks the packages.
 
 on:
   push:
@@ -29,6 +30,7 @@ jobs:
 
   pypi:
     needs: build
+    if: vars.PUBLISH_TO_PYPI == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
