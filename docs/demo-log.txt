@@ -1,0 +1,4 @@
+20:00:53 frame   1440x900 masked: WhatsApp, api_key, card, email, notifications, otp
+20:00:53 request POST /anthropic/v1/messages -> api.anthropic.com 200 (722 ms)
+20:00:53 actions click (210,712) RISKY: click on 'Pay $1,250.00'
+OK: 3 records, hash chain intact

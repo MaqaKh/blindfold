@@ -1,0 +1,52 @@
+# blindfold.yaml: what your screen agent is never allowed to see.
+# Put this in ./blindfold.yaml or ~/.config/blindfold/blindfold.yaml.
+
+port: 7777
+
+# Apps whose windows are blacked out wherever they are on screen
+# (names as macOS shows them in the menu bar / Activity Monitor).
+blocked_apps:
+  - 1Password
+  - Bitwarden
+  - Keychain Access
+  - Messages
+  - WhatsApp
+  - Signal
+  - Mail
+
+# Text detectors run on what's left (on-device OCR):
+#   card     card numbers that pass the Luhn check
+#   otp      4-8 digit codes next to words like "code", "OTP", "verification"
+#   api_key  OpenAI, Anthropic, AWS, GitHub, Slack, Stripe, Google... plus
+#            long high-entropy tokens and private-key headers
+#   email    email addresses
+detectors: [card, otp, api_key, email]
+
+# Fixed screen areas to black out, in points. Negative x counts from the
+# right edge, negative y from the bottom.
+regions:
+  - {name: notifications, x: -400, y: 24, width: 400, height: 180}
+
+# Clicks on text containing these words get flagged in the audit log.
+risky_words: [send, pay, submit, purchase, buy, delete, transfer, confirm]
+# flag = log only; block = refuse the model's reply and tell the agent why.
+action_mode: flag
+
+# Where requests go. Use http://127.0.0.1:7777/<name>/... to pick one;
+# anything else goes to `default`.
+upstreams:
+  default: https://api.openai.com
+  anthropic: https://api.anthropic.com
+  openrouter: https://openrouter.ai/api
+  ollama: http://127.0.0.1:11434
+
+# If an image can't be inspected, refuse the request rather than send it raw.
+fail_closed: true
+
+log_dir: ~/.blindfold
+# Small JPEG thumbnails of each cleaned frame are always kept in log_dir/frames.
+# Set this to also keep full-size cleaned frames (after masking, never raw)
+# for `blindfold replay`. Uses much more disk.
+save_full_frames: false
+ocr: auto        # auto | vision | rapidocr | none
+windows: auto    # auto | quartz | static | none
