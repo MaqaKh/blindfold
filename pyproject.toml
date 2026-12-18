@@ -3,12 +3,29 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "blindfold"
+name = "blindfold-proxy"
 version = "0.1.0"
 description = "A local privacy firewall for screen agents. Your agent sees the task, not your passwords."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "MaqaKh" }]
+keywords = ["privacy", "proxy", "screen-agent", "computer-use", "redaction", "llm", "ocr"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Internet :: Proxy Servers",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.29",
@@ -17,6 +34,12 @@ dependencies = [
   "pyyaml>=6",
   "typer>=0.12",
 ]
+
+[project.urls]
+Homepage = "https://github.com/MaqaKh/blindfold"
+Source = "https://github.com/MaqaKh/blindfold"
+Issues = "https://github.com/MaqaKh/blindfold/issues"
+Changelog = "https://github.com/MaqaKh/blindfold/releases"
 
 [project.optional-dependencies]
 # Apple Vision OCR and on-screen window positions on macOS.
@@ -33,6 +56,9 @@ blindfold = "blindfold.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/blindfold"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/blindfold", "tests", "scripts", "docs", "README.md", "LICENSE", "blindfold.example.yaml", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

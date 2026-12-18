@@ -20,11 +20,11 @@ it with `python scripts/demo.py`.
 
 **Your screen:**
 
-![A fake desktop: checkout with a test card, email and one-time code, a terminal with an API key, a WhatsApp chat and a bank notification](docs/demo-before.png)
+![A fake desktop: checkout with a test card, email and one-time code, a terminal with an API key, a WhatsApp chat and a bank notification](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/demo-before.png)
 
 **What the model receives through Blindfold:**
 
-![The same desktop with WhatsApp and the notification blacked out, and the card, code, key and email masked](docs/demo-after.png)
+![The same desktop with WhatsApp and the notification blacked out, and the card, code, key and email masked](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/demo-after.png)
 
 The checkout still reads clearly, so the agent can finish the task. The
 WhatsApp window and the notification banner are gone. The card number,
@@ -91,6 +91,14 @@ pip install -e ".[mac]"           # macOS: Apple Vision OCR + window positions
 blindfold init                    # writes ./blindfold.yaml
 blindfold run
 ```
+
+Or install the release without cloning:
+
+```bash
+pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.1.0/blindfold_proxy-0.1.0-py3-none-any.whl"
+```
+
+The package is called `blindfold-proxy`; the command is still `blindfold`.
 
 Then point your agent at it:
 
