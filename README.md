@@ -2,6 +2,8 @@
 
 **Your screen agent sees the task, not your passwords.**
 
+![Blindfold masking a desktop screenshot before it reaches the model](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/blindfold-demo.gif)
+
 Blindfold is a local privacy firewall for screen agents. It sits between your
 agent and the model as an HTTP proxy on `localhost:7777`. Before any
 screenshot leaves your machine, it blacks out the windows of apps you blocked
