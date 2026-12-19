@@ -111,6 +111,12 @@ Then point your agent at it:
 | OpenRouter | `http://127.0.0.1:7777/openrouter/v1` |
 | Local Ollama | `http://127.0.0.1:7777/ollama/v1` |
 
+The Anthropic SDKs add `/v1/messages` themselves, so they take
+`http://127.0.0.1:7777/anthropic`. A client whose Anthropic base URL already ends in
+`/v1` (its default is `https://api.anthropic.com/v1`) and adds only `/messages` needs
+`http://127.0.0.1:7777/anthropic/v1`; with plain `/anthropic` its requests reach
+`api.anthropic.com/messages` and get a 404.
+
 Your API key still goes in the agent as usual; Blindfold passes it through and
 never writes it down.
 
@@ -118,7 +124,7 @@ never writes it down.
 
 | Agent | Where to set the base URL |
 | --- | --- |
-| [freefall](https://github.com/walidboulanouar/freefall) | `~/.config/freefall/config.toml`: under `[base_urls]` set `openai-compatible = "http://127.0.0.1:7777/v1"`, then choose the openai-compatible provider. freefall counts `127.0.0.1` as on this computer, so its egress check allows it. |
+| [freefall](https://github.com/walidboulanouar/freefall) | `~/.config/freefall/config.toml`, under `[base_urls]`. Anthropic provider: `anthropic = "http://127.0.0.1:7777/anthropic/v1"` (freefall adds only `/messages`, so keep the `/v1`), then run with `--provider anthropic:<model>`. OpenAI-compatible provider: `openai-compatible = "http://127.0.0.1:7777/v1"`. freefall counts `127.0.0.1` as on this computer, so its egress check allows it. A `./freefall.toml` in the working folder can't change base URLs; use the user config or `FREEFALL_ANTHROPIC_BASE_URL`. |
 | [opensky](https://github.com/saadkamal/opensky) | Settings → Connection → OpenAI-compatible API, base URL `http://127.0.0.1:7777/v1` |
 | [DeskDive](https://github.com/lymvista/DeskDive) | In your config based on `deskdive.example.toml`, point the OpenAI-compatible endpoint at `http://127.0.0.1:7777/v1` |
 | Anything on the OpenAI or Anthropic SDK | `base_url=` as in the table above |
