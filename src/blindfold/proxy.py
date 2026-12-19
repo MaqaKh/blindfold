@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -20,12 +21,14 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
-from .actions import FrameContext, StreamCollector, actions_from_response, judge
+from .actions import FrameContext, StreamCollector, actions_from_response
+from .approve import Approval, Approver, approver_for
 from .audit import AuditLog
 from .config import Policy
 from .images import ImageDecodeError, ImageRef, find_images
 from .ocr import OcrEngine, ocr_engine
 from .redact import Redactor
+from .rules import Decision, TargetMemory, decide, describe, may_hold, strictest
 from .windows import WindowSource, window_source
 
 HOP_HEADERS = {
@@ -89,12 +92,18 @@ def create_app(
     upstream_transport: httpx.AsyncBaseTransport | None = None,
     fetch_transport: httpx.AsyncBaseTransport | None = None,
     audit: AuditLog | None = None,
+    approver: Approver | None = None,
 ) -> FastAPI:
     ocr = ocr or ocr_engine(policy.ocr)
     windows = windows or window_source(policy)
     audit = audit or AuditLog(policy.log_dir)
     redactor = Redactor(policy, ocr)
     cache = FrameCache()
+    approver = approver or approver_for(policy.ask_with)
+    memory = TargetMemory()
+    fingerprint = policy.fingerprint()
+    hold = may_hold(policy)
+    ask_lock = asyncio.Lock()
     timeout = httpx.Timeout(connect=15, read=600, write=60, pool=15)
     client = httpx.AsyncClient(transport=upstream_transport, timeout=timeout, follow_redirects=False)
     fetcher = httpx.AsyncClient(transport=fetch_transport, timeout=30, follow_redirects=True)
@@ -252,7 +261,7 @@ def create_app(
         is_sse = "text/event-stream" in resp.headers.get("content-type", "")
         last = frames[-1].context if frames else None
 
-        def finish(collected: bytes | None, sse: StreamCollector | None) -> list:
+        def evaluate(collected: bytes | None, sse: StreamCollector | None) -> list[Decision]:
             if sse is not None:
                 actions = sse.actions()
             else:
@@ -260,35 +269,72 @@ def create_app(
                     actions = actions_from_response(json.loads(collected or b"null"))
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     actions = []
-            verdicts = judge(actions, last, policy.risky_words, policy.detectors)
+            if not actions:
+                return []
+            # Where windows are now, as the actions are about to run.
+            return decide(actions, last, windows.snapshot(), policy, memory)
+
+        def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
             audit.append(
                 "request", req=req_id, method=request.method, path=path,
                 upstream=urlsplit(base).netloc, status=resp.status_code, images=len(frames),
                 ms=round((time.monotonic() - t0) * 1000),
             )
-            if verdicts:
-                audit.append("actions", req=req_id, actions=[
-                    {"kind": v.action.kind, "x": v.action.x, "y": v.action.y,
-                     "text": None if v.action.text is None else _clip(v.action.text, policy),
-                     "risky": v.risky, "reasons": v.reasons}
-                    for v in verdicts
-                ])
-            return verdicts
+            if decisions:
+                rec: dict[str, Any] = {"req": req_id, "policy": fingerprint[:16], "outcome": outcome,
+                                       "actions": [_action_record(d, policy) for d in decisions]}
+                if approval is not None:
+                    rec["approval"] = approval.as_dict()
+                audit.append("actions", **rec)
 
-        if policy.action_mode == "block" and resp.status_code < 400:
+        if hold and resp.status_code < 400:
             raw = await resp.aread()
             await resp.aclose()
             sse = None
             if is_sse:
                 sse = StreamCollector()
                 sse.feed(raw + b"\n")
-            verdicts = finish(raw, sse)
-            risky = [v for v in verdicts if v.risky]
-            if risky:
-                why = "; ".join(r for v in risky for r in v.reasons)
-                audit.append("held", req=req_id, reasons=why)
-                return _error(f"held a risky action ({why}). Ask the user to do this step.", 403, "blindfold_hold")
-            return Response(raw, status_code=resp.status_code, headers=out_headers)
+            try:
+                decisions = evaluate(raw, sse)
+            except Exception as e:  # can't tell what the reply does: hold it
+                audit.append("held", req=req_id, reasons=f"couldn't read actions: {e!r}", rules=[], answer=None)
+                return _error(f"couldn't check the model's actions ({e!r}), so the reply was held.",
+                              403, "blindfold_hold")
+            verdict = strictest(decisions)
+            approval = None
+            if verdict == "ask":
+                asked = [d for d in decisions if d.decision == "ask"]
+                async with ask_lock:
+                    try:
+                        approval = await run_in_threadpool(
+                            approver.ask, _ask_message(asked, policy), policy.ask_timeout)
+                    except Exception:  # a broken prompt is a no
+                        approval = Approval("unavailable", getattr(approver, "name", "?"), 0)
+                if approval.allowed:
+                    verdict = "allow"
+            if verdict == "allow":
+                log(decisions, "released", approval)
+                memory.commit(decisions)
+                return Response(raw, status_code=resp.status_code, headers=out_headers)
+            log(decisions, "held", approval)
+            held = [d for d in decisions if d.decision != "allow"]
+            why = "; ".join(_why(d, policy) for d in held)
+            audit.append("held", req=req_id, reasons=why,
+                         rules=sorted({d.rule for d in held if d.rule}),
+                         answer=approval.answer if approval else None)
+            if approval is None:
+                msg = f"held a risky action ({why}). Ask the user to do this step."
+            elif approval.answer == "deny":
+                msg = f"the user declined this step ({why}). Don't retry it; ask the user what to do."
+            elif approval.answer == "timeout":
+                msg = (f"held a step that needs the user's OK ({why}); no answer within "
+                       f"{policy.ask_timeout:.0f} s. Ask the user to do this step.")
+            elif approval.answer == "not_asked":
+                msg = (f"held a step that needs the user's OK ({why}); asking is off (ask_with: deny). "
+                       "Ask the user to do this step.")
+            else:
+                msg = f"held a step that needs the user's OK ({why}); couldn't ask them. Ask the user to do this step."
+            return _error(msg, 403, "blindfold_hold")
 
         collector = StreamCollector() if is_sse else None
         captured = bytearray()
@@ -306,7 +352,9 @@ def create_app(
         async def done() -> None:
             await resp.aclose()
             try:
-                finish(bytes(captured), collector)
+                decisions = evaluate(bytes(captured), collector)
+                log(decisions, "released")
+                memory.commit(decisions)
             except Exception as e:  # logging must never break the agent
                 audit.append("warning", req=req_id, reason=f"couldn't read actions: {e!r}")
 
@@ -314,6 +362,38 @@ def create_app(
                                  background=BackgroundTask(done))
 
     return app
+
+
+def _action_record(d: Decision, policy: Policy) -> dict[str, Any]:
+    a = d.action
+    rec: dict[str, Any] = {
+        "kind": a.kind, "x": a.x, "y": a.y,
+        "text": None if a.text is None else _clip(a.text, policy),
+        "risky": d.risky, "reasons": d.reasons,
+        "decision": d.decision, "rule": d.rule, "source": d.source,
+    }
+    if d.target.app:
+        rec["app"] = d.target.app
+    if d.target.texts and a.kind in ("click", "type"):
+        rec["target"] = _clip(d.target.texts[0], policy)[:60]
+    return rec
+
+
+def _why(d: Decision, policy: Policy) -> str:
+    if d.rule and d.rule != "action_mode":
+        return f"rule {d.rule}: {describe(d, lambda t: _clip(t, policy))}"
+    return "; ".join(d.reasons) or d.decision
+
+
+def _ask_message(asked: list[Decision], policy: Policy) -> str:
+    lines = ["Your screen agent wants to:"]
+    for d in asked[:5]:
+        lines.append(f"• {describe(d, lambda t: _clip(t, policy))}")
+        why = d.rule if d.rule != "action_mode" else "; ".join(d.reasons)
+        lines.append(f"  ({why})")
+    if len(asked) > 5:
+        lines.append(f"…and {len(asked) - 5} more")
+    return "\n".join(lines)
 
 
 def _clip(text: str, policy: Policy) -> str:

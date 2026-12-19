@@ -1,0 +1,20 @@
+version: 1
+description: Hide mail apps, and ask before the agent does anything in them.
+
+blocked_apps:
+  - Mail
+  - Microsoft Outlook
+  - Spark
+  - Superhuman
+  - Mimestream
+  - Airmail
+
+detectors: [email]
+
+action_rules:
+  # Matches on the app alone: these windows are blacked out before OCR, so
+  # there is no text in them (like a Send button) for a rule to look for.
+  - name: ask-before-acting-in-mail-apps
+    decision: ask
+    when:
+      app: [Mail, Microsoft Outlook, Spark, Superhuman, Mimestream, Airmail]

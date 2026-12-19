@@ -1,8 +1,9 @@
-"""blindfold run | log | replay | mask | init"""
+"""blindfold run | log | receipts | replay | mask | check | presets | init"""
 
 from __future__ import annotations
 
 import html
+import json
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Optional
 import typer
 
 from .audit import read_records, verify
-from .config import load_policy
+from .config import load_policy, load_preset, preset_names
 
 app = typer.Typer(add_completion=False, help="A local privacy firewall for screen agents.")
 
@@ -36,6 +37,13 @@ def run(
     typer.echo(f"  OpenAI-compatible base URL: http://{policy.host}:{policy.port}/v1")
     typer.echo(f"  Anthropic base URL:         http://{policy.host}:{policy.port}/anthropic")
     typer.echo(f"  Blocked apps: {', '.join(policy.blocked_apps) or 'none'}")
+    if policy.presets:
+        typer.echo(f"  Presets: {', '.join(policy.presets)}")
+    if policy.action_rules:
+        from .approve import approver_for
+
+        typer.echo(f"  Action rules: {len(policy.action_rules)} (asks with: {approver_for(policy.ask_with).name}, "
+                   f"no answer in {policy.ask_timeout:.0f} s means no)")
     uvicorn.run(application, host=policy.host, port=policy.port, log_level="warning")
 
 
@@ -76,9 +84,106 @@ def _summary(rec: dict) -> str:
         for a in rec["actions"]:
             flag = " RISKY: " + "; ".join(a["reasons"]) if a["risky"] else ""
             where = f" ({a['x']:.0f},{a['y']:.0f})" if a.get("x") is not None else ""
-            parts.append(f"{a['kind']}{where}{flag}")
-        return f"{ts} actions " + " | ".join(parts)
+            dec = a.get("decision")
+            rule = f" [{dec.upper()} by {a['rule']}]" if dec and a.get("rule") and a["rule"] != "action_mode" else ""
+            parts.append(f"{a['kind']}{where}{flag}{rule}")
+        answer = (rec.get("approval") or {}).get("answer")
+        tail = f"  -> asked: {answer}" if answer else ""
+        if rec.get("outcome") == "held":
+            tail += "  -> held"
+        return f"{ts} actions " + " | ".join(parts) + tail
     return f"{ts} {k:<7} {rec.get('reason', rec.get('reasons', ''))}"
+
+
+@app.command()
+def receipts(
+    config: Optional[Path] = typer.Option(None, "--config", "-c"),
+    path: Optional[Path] = typer.Option(None, help="audit.jsonl to read (default: from config)"),
+    last: int = typer.Option(50, help="Show the last N receipts (0 = all)"),
+    req: Optional[str] = typer.Option(None, help="Only receipts for this request id"),
+    only: Optional[str] = typer.Option(
+        None, help="Only these decisions, comma-separated: masked, clean, allow, flag, ask, block, refused"),
+    as_json: bool = typer.Option(False, "--json", help="One JSON object per line"),
+) -> None:
+    """Show every masking and action decision, checked against the hash chain."""
+    from .receipts import format_receipt
+    from .receipts import receipts as read_receipts
+
+    p = path or load_policy(config).log_dir / "audit.jsonl"
+    if not p.exists():
+        typer.echo(f"no log yet at {p}")
+        return
+    res = verify(p)
+    items = list(read_receipts(p))
+    if req:
+        items = [r for r in items if r.req == req]
+    if only:
+        wanted = {w.strip().lower() for w in only.split(",") if w.strip()}
+        items = [r for r in items if r.decision in wanted]
+    if last:
+        items = items[-last:]
+    if as_json:
+        for r in items:
+            typer.echo(json.dumps(r.as_dict(), ensure_ascii=False))
+    else:
+        if res.ok:
+            typer.secho(f"Hash chain intact: {res.count} records ({p})", fg="green")
+        else:
+            typer.secho(f"Hash chain BROKEN after {res.count} good records: {res.error}. "
+                        "Receipts from that point on are marked UNVERIFIED.", fg="red")
+        for r in items:
+            typer.echo(format_receipt(r))
+        if not items:
+            typer.echo("no receipts match")
+    if not res.ok:
+        raise typer.Exit(1)
+
+
+@app.command()
+def check(config: Optional[Path] = typer.Option(None, "--config", "-c", help="Path to blindfold.yaml")) -> None:
+    """Check blindfold.yaml and show the policy it adds up to, presets included."""
+    from .approve import approver_for
+    from .rules import rule_dict
+
+    try:
+        policy = load_policy(config)
+    except (ValueError, FileNotFoundError) as e:
+        typer.secho(f"blindfold.yaml has a problem: {e}", fg="red")
+        raise typer.Exit(1)
+    typer.echo(f"Policy version {policy.version}, fingerprint {policy.fingerprint()[:16]}")
+    typer.echo(f"Presets: {', '.join(policy.presets) or 'none'}")
+    typer.echo(f"Blocked apps: {', '.join(policy.blocked_apps) or 'none'}")
+    typer.echo(f"Detectors: {', '.join(policy.detectors) or 'none'}")
+    typer.echo(f"Regions: {', '.join(r.name for r in policy.regions) or 'none'}")
+    typer.echo(f"Risky actions no rule decides: {policy.action_mode}")
+    typer.echo(f"Ask with: {approver_for(policy.ask_with).name} ({policy.ask_with}), "
+               f"no answer in {policy.ask_timeout:.0f} s means no")
+    typer.echo(f"Action rules, first match wins ({len(policy.action_rules)}):")
+    for i, r in enumerate(policy.action_rules, 1):
+        d = rule_dict(r)
+        when = "; ".join(
+            f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else str(v).lower()}"
+            for k, v in d["when"].items()
+        ) or "any action"
+        typer.echo(f"  {i:>2}. {r.decision.upper():<5} {r.name}  [{when}]  from {r.source}")
+
+
+@app.command()
+def presets(name: Optional[str] = typer.Argument(None, help="Show one preset in full")) -> None:
+    """List the ready-made presets, or show one."""
+    from .config import PRESETS_DIR
+
+    if name:
+        try:
+            load_preset(name)
+        except ValueError as e:
+            typer.secho(str(e), fg="red")
+            raise typer.Exit(1)
+        typer.echo((PRESETS_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
+        return
+    for n in preset_names():
+        typer.echo(f"{n:<18} {load_preset(n).get('description', '')}")
+    typer.echo("\nUse them in blindfold.yaml:  presets: [password-managers, messaging]")
 
 
 @app.command()
@@ -102,8 +207,10 @@ def replay(
         img = src.resolve().as_uri()
         acts = actions.get(r["req"], [])
         act_html = "".join(
-            f"<li class='{'risky' if a['risky'] else ''}'>{html.escape(a['kind'])}"
-            f"{html.escape(' — ' + '; '.join(a['reasons'])) if a['risky'] else ''}</li>"
+            f"<li class='{'risky' if a['risky'] or a.get('decision') in ('ask', 'block') else ''}'>"
+            f"{html.escape(a['kind'])}"
+            f"{html.escape(' — ' + '; '.join(a['reasons'])) if a['risky'] else ''}"
+            f"{html.escape(' — ' + a['decision'] + ' (' + a['rule'] + ')') if a.get('rule') else ''}</li>"
             for a in acts
         )
         labels = ", ".join(sorted({m["label"] for m in r["masks"]})) or "nothing masked"

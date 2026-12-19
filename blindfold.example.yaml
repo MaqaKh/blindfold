@@ -1,18 +1,18 @@
-# blindfold.yaml: what your screen agent is never allowed to see.
+# blindfold.yaml: what your screen agent may see, and what it may do.
 # Put this in ./blindfold.yaml or ~/.config/blindfold/blindfold.yaml.
+# The full format is in docs/policy.md. `blindfold check` shows the result.
 
+version: 1
 port: 7777
 
-# Apps whose windows are blacked out wherever they are on screen
+# Ready-made sets of blocked apps and action rules (`blindfold presets`):
+#   password-managers, messaging, email, finance
+presets: [password-managers, messaging, email]
+
+# More apps whose windows are blacked out wherever they are on screen
 # (names as macOS shows them in the menu bar / Activity Monitor).
-blocked_apps:
-  - 1Password
-  - Bitwarden
-  - Keychain Access
-  - Messages
-  - WhatsApp
-  - Signal
-  - Mail
+# The presets above already block 1Password, WhatsApp, Mail and the like.
+blocked_apps: []
 
 # Text detectors run on what's left (on-device OCR):
 #   card     card numbers that pass the Luhn check
@@ -27,10 +27,25 @@ detectors: [card, otp, api_key, email]
 regions:
   - {name: notifications, x: -400, y: 24, width: 400, height: 180}
 
-# Clicks on text containing these words get flagged in the audit log.
+# Allow, ask or block the clicks, typing and key presses the model sends
+# back. First match wins; your rules go before the presets' rules.
+action_rules:
+  - name: no-quitting-apps
+    decision: block
+    when: {kind: key, keys: [cmd+q]}
+  # - name: ask-before-paying
+  #   decision: ask
+  #   when: {kind: click, target_text: [pay, checkout, transfer]}
+
+# Clicks on text containing these words count as risky.
 risky_words: [send, pay, submit, purchase, buy, delete, transfer, confirm]
-# flag = log only; block = refuse the model's reply and tell the agent why.
+# What happens to a risky action no rule decides:
+# flag = let it through and mark it in the log; ask = ask you; block = hold it.
 action_mode: flag
+
+# How "ask" asks: auto | macos (a dialog) | terminal | deny (never ask; hold).
+ask_with: auto
+ask_timeout: 30   # seconds; no answer means no
 
 # Where requests go. Use http://127.0.0.1:7777/<name>/... to pick one;
 # anything else goes to `default`.

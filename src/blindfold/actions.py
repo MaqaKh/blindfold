@@ -5,8 +5,8 @@ was shown:
   * a click inside a blocked app's window,
   * a click on on-screen text such as "Send", "Pay" or "Submit",
   * typing text that itself looks like a secret (card number, key, code).
-Risky actions are written to the audit log; with `action_mode: block` the
-proxy also holds the reply and tells the agent why. (A confirm dialog is v0.2.)
+These built-in checks mark an action risky. What then happens to it, and to
+any action at all, is decided by the rules in rules.py.
 """
 
 from __future__ import annotations

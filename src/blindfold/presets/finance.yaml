@@ -1,0 +1,16 @@
+version: 1
+description: Mask card numbers, ask before paying or moving money, never type a card number.
+
+detectors: [card, otp]
+
+action_rules:
+  - name: never-type-card-numbers
+    decision: block
+    when:
+      kind: type
+      detects: [card]
+  - name: ask-before-paying
+    decision: ask
+    when:
+      kind: click
+      target_text: [pay, pay now, transfer, send money, withdraw, place order, buy now, purchase, checkout, confirm payment, subscribe]
