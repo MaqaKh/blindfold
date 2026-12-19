@@ -135,3 +135,18 @@ def test_bad_rules_are_rejected(rule, msg):
 def test_rule_defaults():
     r = parse_rule({"decision": "ASK"}, "blindfold.yaml", 2)
     assert r == ActionRule(name="rule-3", decision="ask")
+
+
+def test_email_preset_asks_in_a_mail_app_even_though_its_text_is_masked():
+    # Mail is a blocked app, so its window is blacked out before OCR: the frame
+    # has no text inside it, and the rule must not depend on any.
+    screen = Screen(1440, 900, (Window("Mail", 0, 0, 1440, 900),))
+    frame = FrameContext(2880, 1800, masks=[Mask("app", "Mail", (0, 0, 2880, 1800))], lines=[])
+    p = policy_from_dict({"presets": ["email"]})
+    acts = actions_from_text('click 400 300\ntype "see you tomorrow"') + [Action("key", text="cmd+shift+d")]
+    for d in decide(acts, frame, screen, p):
+        assert (d.decision, d.rule) == ("ask", "ask-before-acting-in-mail-apps"), d.action
+    # outside a mail app the preset stays out of the way
+    safari = Screen(1440, 900, (Window("Safari", 0, 0, 1440, 900),))
+    (d,) = decide(actions_from_text("click 400 300"), FrameContext(2880, 1800), safari, p)
+    assert d.decision == "allow" and d.rule is None

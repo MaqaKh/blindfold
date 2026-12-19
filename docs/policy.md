@@ -128,7 +128,7 @@ presets: [password-managers, messaging, email, finance]
 | --- | --- | --- |
 | `password-managers` | 1Password, Bitwarden, Keychain Access, Passwords, Dashlane, LastPass, KeePassXC, Proton Pass, Enpass | Blocks every action in them. Asks before typing into a field labelled password, passcode, passphrase, PIN or secret, and before typing an API key or one-time code. |
 | `messaging` | Messages, WhatsApp, Signal, Telegram, Discord, Messenger, Viber, WeChat, LINE, and the notification corner | Asks before any action in them. |
-| `email` | Mail, Microsoft Outlook, Spark, Superhuman, Mimestream, Airmail | Asks before clicking Send, Reply All or Forward in them. |
+| `email` | Mail, Microsoft Outlook, Spark, Superhuman, Mimestream, Airmail | Asks before any action in them. |
 | `finance` | (adds the `card` and `otp` detectors) | Blocks typing a card number anywhere. Asks before clicking Pay, Transfer, Withdraw, Place order, Buy now, Checkout, Subscribe and similar. |
 
 `blindfold presets` lists them and `blindfold presets finance` prints one.

@@ -204,7 +204,7 @@ presets: [password-managers, messaging, email, finance]
 | --- | --- |
 | `password-managers` | Hides 1Password, Bitwarden, Keychain Access and others, blocks every action in them, asks before typing into password fields or typing keys and codes |
 | `messaging` | Hides Messages, WhatsApp, Signal, Telegram, Discord and others, and the notification corner; asks before any action in them |
-| `email` | Hides Mail, Outlook, Spark and others; asks before clicking Send |
+| `email` | Hides Mail, Outlook, Spark and others; asks before any action in them |
 | `finance` | Never types a card number; asks before Pay, Transfer, Checkout and the like |
 
 Without rules, Blindfold still checks each action against the frame the model
