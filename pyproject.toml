@@ -60,6 +60,8 @@ packages = ["src/blindfold"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/blindfold", "tests", "scripts", "docs", "README.md", "LICENSE", "blindfold.example.yaml", "pyproject.toml"]
+# The demo GIF and MP4 are for the README on GitHub (linked by URL), not the package.
+exclude = ["docs/*.gif", "docs/*.mp4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

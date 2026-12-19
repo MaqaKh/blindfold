@@ -99,7 +99,7 @@ blindfold run
 Or install the release without cloning:
 
 ```bash
-pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.1.0/blindfold_proxy-0.1.0-py3-none-any.whl"
+pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.2.0/blindfold_proxy-0.2.0-py3-none-any.whl"
 ```
 
 The package is called `blindfold-proxy`; the command is still `blindfold`.
