@@ -42,10 +42,11 @@ Issues = "https://github.com/MaqaKh/blindfold/issues"
 Changelog = "https://github.com/MaqaKh/blindfold/releases"
 
 [project.optional-dependencies]
-# Apple Vision OCR and on-screen window positions on macOS.
+# Apple Vision OCR, on-screen window positions and Touch ID approvals on macOS.
 mac = [
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-LocalAuthentication>=10; sys_platform == 'darwin'",
 ]
 # Cross-platform OCR fallback (ONNX, runs on CPU).
 rapidocr = ["rapidocr-onnxruntime>=1.2"]

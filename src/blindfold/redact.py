@@ -13,6 +13,7 @@ from .windows import Screen
 
 BOX_COLOR = (0, 0, 0)
 LABEL_COLOR = (255, 255, 255)
+OWN_LABEL = "Blindfold"  # mask label for Blindfold's own dialog and Touch ID sheet
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,19 @@ def window_masks(policy: Policy, screen: Screen | None, image: Image.Image) -> l
     Windows are painted back to front onto a label map, so a blocked window
     that sits behind an allowed one is only masked where it shows.
     """
-    if screen is None or not policy.blocked_apps:
+    if screen is None:
         return []
     sx, sy = _scale(screen, image)
-    rects = [_px((w.x, w.y, w.width, w.height), sx, sy, image) for w in screen.windows]
     masks = []
+    # Blindfold's own dialog and Touch ID sheet float above everything: mask
+    # them whole, whatever the policy blocks.
+    for w in screen.own:
+        x0, y0, x1, y1 = _px((w.x, w.y, w.width, w.height), sx, sy, image)
+        if x1 > x0 and y1 > y0:
+            masks.append(Mask("app", OWN_LABEL, (x0, y0, x1, y1)))
+    if not policy.blocked_apps:
+        return masks
+    rects = [_px((w.x, w.y, w.width, w.height), sx, sy, image) for w in screen.windows]
     for i, w in enumerate(screen.windows):
         if not policy.is_blocked_app(w.app):
             continue

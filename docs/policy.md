@@ -99,8 +99,13 @@ ask_with: auto      # auto | macos | terminal | deny
 ask_timeout: 30     # seconds; no answer means no
 ```
 
-- `macos`: a native dialog with Deny and Allow. Deny is the default button,
-  so pressing Return says no.
+- `macos`: a native dialog with Deny and Allow. Deny is one click and the
+  default button, so pressing Return says no. Allow then asks for Touch ID,
+  or your Mac password on a Mac without it, before anything goes through, so
+  a click alone (yours by mistake, or an agent's) never approves. Cancelling
+  that, failing it or running out of time counts as no. This needs the `mac`
+  extra (`pyobjc-framework-LocalAuthentication`); without it every ask is
+  held.
 - `terminal`: a `y/N` question in the terminal running `blindfold run`.
   Anything typed before the question appears is ignored.
 - `deny`: never ask. Every `ask` is held as if you had said no. Use this when
@@ -110,7 +115,11 @@ ask_timeout: 30     # seconds; no answer means no
 
 While Blindfold asks, the agent is waiting on the reply, so it can't act on
 the screen, including on the dialog. Only one question is open at a time.
-The question shows typed text with secrets masked.
+The question shows typed text with secrets masked. The dialog and the Touch
+ID sheet are blacked out in every frame while they are up, whatever your
+policy blocks, so another agent sending frames through Blindfold at the same
+time doesn't see them either. The `terminal` prompt has no such guard: use
+`macos` where you can.
 
 When a rule can hold a reply (any `ask` or `block` rule, or `action_mode`
 other than `flag`), Blindfold reads the model's whole reply before passing

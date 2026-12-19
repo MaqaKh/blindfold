@@ -88,7 +88,7 @@ test on a Mac, a frame came back with the whole screen blacked out.
 
 ```bash
 git clone https://github.com/MaqaKh/blindfold && cd blindfold
-pip install -e ".[mac]"           # macOS: Apple Vision OCR + window positions
+pip install -e ".[mac]"           # macOS: Apple Vision OCR, window positions, Touch ID
 # or: pip install -e ".[rapidocr]"  (Linux/Windows, OCR only)
 
 blindfold init                    # writes ./blindfold.yaml
@@ -171,7 +171,8 @@ gets one of three decisions:
 
 - **allow**: it goes through.
 - **ask**: Blindfold holds the reply and asks you, in a macOS dialog or in the
-  terminal. No answer in 30 seconds means no.
+  terminal. No answer in 30 seconds means no. In the dialog, Deny is one click
+  and Allow needs Touch ID or your Mac password, so only you can approve.
 - **block**: the reply is held, and the agent gets an error telling it to
   leave this step to you.
 

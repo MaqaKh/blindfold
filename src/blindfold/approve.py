@@ -4,7 +4,8 @@ When a rule says `ask`, the proxy holds the model's reply and asks here.
 The agent is waiting on that reply, so it can't act (or click the dialog)
 until you answer. No answer before `ask_timeout` counts as no.
 
-  macos     a native dialog (osascript). Deny is the default button.
+  macos     a native dialog (osascript). Deny is one click and the default
+            button; Allow then needs Touch ID or the Mac password.
   terminal  a y/N prompt in the terminal running `blindfold run`.
   deny      never ask: every `ask` is held, like `block`.
   auto      macos on a Mac, else terminal if there is one, else deny.
@@ -21,6 +22,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Protocol, TextIO
+
+from . import ownui
 
 
 @dataclass(frozen=True)
@@ -108,41 +111,88 @@ class TerminalApprover:
 # text, so nothing the model wrote can change what the script does.
 _DIALOG = [
     "on run argv",
-    'display dialog (item 1 of argv) with title "Blindfold" buttons {"Deny", "Allow"} '
+    'display dialog (item 1 of argv) with title "Blindfold" buttons {"Deny", "Allow…"} '
     'default button "Deny" cancel button "Deny" with icon caution '
     "giving up after ((item 2 of argv) as integer)",
     "end run",
 ]
+ALLOW_NOTE = "Allow asks for Touch ID or your Mac password."
+AUTH_REASON = "allow the step Blindfold is holding for your screen agent"
+
+
+def touch_id(reason: str, timeout: float) -> str:
+    """Ask the person for Touch ID, or the Mac password where there is none.
+
+    allow | deny | timeout | unavailable. An agent can click a dialog button
+    but can't pass this, so a click alone never allows anything.
+    """
+    try:
+        from LocalAuthentication import LAContext, LAPolicyDeviceOwnerAuthentication  # type: ignore
+    except ImportError:
+        return "unavailable"
+    ctx = LAContext.new()
+    ok, _ = ctx.canEvaluatePolicy_error_(LAPolicyDeviceOwnerAuthentication, None)
+    if not ok:
+        return "unavailable"
+    done = threading.Event()
+    result: dict[str, bool] = {}
+
+    def reply(success, error):  # runs on a LocalAuthentication queue
+        result["ok"] = bool(success)
+        done.set()
+
+    with ownui.authenticating():
+        ctx.evaluatePolicy_localizedReason_reply_(LAPolicyDeviceOwnerAuthentication, reason, reply)
+        if not done.wait(max(0.0, timeout)):
+            ctx.invalidate()  # takes the sheet down
+            return "timeout"
+    return "allow" if result.get("ok") else "deny"
 
 
 class MacDialogApprover:
+    """A native dialog. Deny is one click (and the default button); Allow then
+    needs Touch ID or the Mac password, so only the person can approve."""
+
     name = "macos"
 
-    def __init__(self, run: Callable[..., subprocess.CompletedProcess] = subprocess.run):
-        self.run = run
+    def __init__(self, popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 authenticate: Callable[[str, float], str] = touch_id):
+        self.popen = popen
+        self.authenticate = authenticate
 
     def command(self, message: str, timeout: float) -> list[str]:
         cmd = ["osascript"]
         for line in _DIALOG:
             cmd += ["-e", line]
-        return cmd + ["--", message[:900], str(max(1, int(timeout)))]
+        return cmd + ["--", f"{message[:860]}\n\n{ALLOW_NOTE}", str(max(1, int(timeout)))]
 
     def ask(self, message: str, timeout: float) -> Approval:
         t0 = time.monotonic()
         with _LOCK:
             try:
-                res = self.run(self.command(message, timeout), capture_output=True, text=True,
-                               timeout=timeout + 10)
-            except subprocess.TimeoutExpired:
-                return Approval("timeout", self.name, _ms(t0))
+                proc = self.popen(self.command(message, timeout), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
             except OSError:
                 return Approval("unavailable", self.name, _ms(t0))
-        out = res.stdout or ""
-        if "gave up:true" in out:
-            return Approval("timeout", self.name, _ms(t0))
-        if res.returncode == 0 and "button returned:Allow" in out:
-            return Approval("allow", self.name, _ms(t0))
-        return Approval("deny", self.name, _ms(t0))  # Deny, Esc, or an osascript error
+            with ownui.showing(proc.pid):
+                try:
+                    out, _ = proc.communicate(timeout=timeout + 10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.communicate()
+                    return Approval("timeout", self.name, _ms(t0))
+            out = out or ""
+            if "gave up:true" in out:
+                return Approval("timeout", self.name, _ms(t0))
+            if proc.returncode != 0 or "button returned:Allow…" not in out:
+                return Approval("deny", self.name, _ms(t0))  # Deny, Esc, or an osascript error
+            left = timeout - (time.monotonic() - t0)
+            if left <= 0:
+                return Approval("timeout", self.name, _ms(t0))
+            answer = self.authenticate(AUTH_REASON, left)
+        if answer not in ("allow", "deny", "timeout", "unavailable"):
+            answer = "deny"
+        return Approval(answer, self.name, _ms(t0))
 
 
 def approver_for(ask_with: str) -> Approver:
