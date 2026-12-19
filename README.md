@@ -8,8 +8,9 @@ Blindfold is a local privacy firewall for screen agents. It sits between your
 agent and the model as an HTTP proxy on `localhost:7777`. Before any
 screenshot leaves your machine, it blacks out the windows of apps you blocked
 and masks card numbers, one-time codes, API keys and email addresses. It reads
-the clicks and keystrokes the model sends back, flags the risky ones, and keeps
-a tamper-evident log of every frame that went out.
+the clicks and keystrokes the model sends back and allows them, asks you, or
+blocks them by your rules. It keeps a tamper-evident log of every frame that
+went out and every decision it made.
 
 No changes to your agent. Change one setting, its model base URL, and every
 frame goes through Blindfold.
@@ -91,6 +92,7 @@ pip install -e ".[mac]"           # macOS: Apple Vision OCR + window positions
 # or: pip install -e ".[rapidocr]"  (Linux/Windows, OCR only)
 
 blindfold init                    # writes ./blindfold.yaml
+blindfold check                   # shows the policy it adds up to
 blindfold run
 ```
 
@@ -160,19 +162,61 @@ If Blindfold can't inspect an image (a `file_id` reference, broken data, an
 OCR crash), it refuses the request instead of sending the raw frame
 (`fail_closed: true`).
 
-## What it flags
+## What it lets the agent do
 
 Blindfold reads the model's reply (streamed or not, OpenAI Chat Completions,
 OpenAI Responses `computer_call`, Anthropic `tool_use`, or plain-text plans like
-`click 412 88`) and checks each action against the frame the model saw:
+`click 412 88`) before the agent gets it. Each click, typed text and key press
+gets one of three decisions:
 
-- a click inside a blocked app's window,
-- a click on text containing a risky word (`send`, `pay`, `submit`, `delete`...),
-- typing something that looks like a card number, key or code.
+- **allow**: it goes through.
+- **ask**: Blindfold holds the reply and asks you, in a macOS dialog or in the
+  terminal. No answer in 30 seconds means no.
+- **block**: the reply is held, and the agent gets an error telling it to
+  leave this step to you.
 
-With `action_mode: flag` (default) these go in the log. With
-`action_mode: block`, Blindfold holds the reply and returns an error the agent
-can show you. A confirm dialog is planned for v0.2.
+You decide with rules in `blindfold.yaml`. The first rule that matches wins:
+
+```yaml
+action_rules:
+  - name: no-quitting-apps
+    decision: block
+    when: {kind: key, keys: [cmd+q]}
+  - name: ask-before-paying
+    decision: ask
+    when: {kind: click, target_text: [pay, checkout, transfer]}
+  - name: hands-off-my-bank
+    decision: block
+    when: {app: [Revolut, Wise]}
+```
+
+A rule can match the kind of action, the app it lands in, whether that app is
+blocked, the text at or next to the click (so "the field labelled Password"
+works), secrets in typed text, and key combos.
+
+Presets bundle blocked apps and rules for common cases:
+
+```yaml
+presets: [password-managers, messaging, email, finance]
+```
+
+| Preset | What it does |
+| --- | --- |
+| `password-managers` | Hides 1Password, Bitwarden, Keychain Access and others, blocks every action in them, asks before typing into password fields or typing keys and codes |
+| `messaging` | Hides Messages, WhatsApp, Signal, Telegram, Discord and others, and the notification corner; asks before any action in them |
+| `email` | Hides Mail, Outlook, Spark and others; asks before clicking Send |
+| `finance` | Never types a card number; asks before Pay, Transfer, Checkout and the like |
+
+Without rules, Blindfold still checks each action against the frame the model
+saw and calls it risky when it clicks inside a blocked app's window, clicks on
+text with a risky word (`send`, `pay`, `submit`, `delete`...), or types
+something that looks like a card number, key or code. `action_mode` says what
+happens to those: `flag` (default) marks them in the log, `ask` asks you,
+`block` holds them.
+
+The policy format is versioned and documented in
+[docs/policy.md](docs/policy.md). `blindfold check` prints the merged result,
+and `blindfold presets` lists the presets.
 
 ## The audit log
 
@@ -183,12 +227,27 @@ reordering any line breaks the chain.
 ```bash
 blindfold log            # recent frames, requests and actions
 blindfold log --verify   # OK: 214 records, hash chain intact
+blindfold receipts       # every masking and action decision, checked against the chain
 blindfold replay         # writes blindfold-replay.html: what the model saw, frame by frame
+```
+
+`blindfold receipts` gives one line per decision: what was masked in each
+frame, and for each action whether it was allowed, asked about (and what you
+answered) or blocked, by which rule. Each receipt carries the record's
+sequence number and hash. If the log was edited, it says where the chain
+breaks and marks every receipt from there on as unverified.
+
+```text
+$ blindfold receipts --only ask,block
+Hash chain intact: 9 records (~/.blindfold/audit.jsonl)
+#2.1     c81f0e77d2  2026-12-20 10:02:12  action  ASK→ALLOWED    click (150,1110) on 'Pay now' in Safari [click on 'Pay now']  · rule ask-before-paying
+#5.1     02be6a1c9d  2026-12-20 10:02:40  action  BLOCK          key super+q in Safari  · rule no-quitting-apps
 ```
 
 The log stores hashes of the original and sent frames, the masked boxes, the
 display size and the blocked apps' window bounds behind those boxes (in points),
-and a small thumbnail of the cleaned frame. It never stores the original screenshot,
+a small thumbnail of the cleaned frame, and for each action the decision, the
+rule behind it, your answer if you were asked, and a fingerprint of the policy. It never stores the original screenshot,
 your API key, or typed secrets (those are masked in the log too).
 
 Thumbnails are 480 px wide, which is enough to see what was masked but not to
@@ -210,19 +269,26 @@ To try a policy on one screenshot: `blindfold mask shot.png clean.png`.
 `blindfold.yaml` (in the current folder or `~/.config/blindfold/`):
 
 ```yaml
-blocked_apps: [1Password, Bitwarden, Keychain Access, Messages, WhatsApp, Signal, Mail]
+version: 1
+presets: [password-managers, messaging, email]
+blocked_apps: [Notes]
 detectors: [card, otp, api_key, email]
 regions:
   - {name: notifications, x: -400, y: 24, width: 400, height: 180}  # negative x = from the right
+action_rules:
+  - {name: no-quitting-apps, decision: block, when: {kind: key, keys: [cmd+q]}}
 risky_words: [send, pay, submit, purchase, buy, delete, transfer, confirm]
-action_mode: flag        # or block
+action_mode: flag        # or ask, or block
+ask_with: auto           # macos dialog, terminal, or deny
+ask_timeout: 30
 upstreams:
   default: https://api.openai.com
   anthropic: https://api.anthropic.com
 fail_closed: true
 ```
 
-See [`blindfold.example.yaml`](blindfold.example.yaml) for every option.
+See [`blindfold.example.yaml`](blindfold.example.yaml) for a starter file and
+[docs/policy.md](docs/policy.md) for every option.
 
 ## Supported request formats
 
@@ -233,7 +299,7 @@ Image URLs are fetched, cleaned and sent inline. Frames the agent resends as
 history are cleaned once and sent byte-for-byte the same, so the provider's
 prompt cache keeps working.
 
-## Limits in v0.1
+## Limits
 
 - Window positions come from macOS only. On Linux and Windows, OCR masking and
   fixed regions work; app blocking needs a static window list.
@@ -245,12 +311,16 @@ prompt cache keeps working.
 - OCR masking is only as good as the OCR. Very small or stylised text can be
   missed, which is why app blocking comes first.
 - No WebSocket or realtime streams yet, and no live video feeds.
+- Once any rule can ask or block, Blindfold reads the model's whole reply
+  before passing it on, so streamed replies arrive all at once.
+- `target_text` rules rely on OCR of the frame the model saw, and on the last
+  click to know which field typing goes into. Typing after a click that came
+  more than two minutes earlier isn't matched to a field.
 
-## Roadmap (v0.2)
+## Roadmap
 
 - Realtime and Live streams (OpenAI Realtime, Gemini Live)
 - A local vision model pass for "is this screen sensitive?" (a small Qwen or Mistral model)
-- A confirm dialog for held actions
 - Window positions on Windows and Linux; multiple displays
 - MCP server mode, and setup guides or upstream PRs for the top agents
 - A single Go binary
