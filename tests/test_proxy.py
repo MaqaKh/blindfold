@@ -210,3 +210,15 @@ def test_typed_secrets_are_masked_in_the_log(tmp_path, desktop):
     client.post("/v1/chat/completions", json=chat_body(desktop))
     text = (p.log_dir / "audit.jsonl").read_text()
     assert "4242 4242" not in text and "[card]" in text
+
+
+def test_frame_record_logs_display_size_and_blocked_window_bounds(tmp_path, desktop):
+    up = Upstream()
+    client, p = build(tmp_path, desktop, up)
+    client.post("/v1/chat/completions", json=chat_body(desktop), headers={"Authorization": "Bearer k"})
+    frame = next(r for r in read_records(p.log_dir / "audit.jsonl") if r["kind"] == "frame")
+    # Points, as the window source reported them; only blocked apps' windows.
+    assert frame["screen"] == {
+        "width": 1440.0, "height": 900.0,
+        "blocked_windows": [{"app": "1Password", "x": 900.0, "y": 120.0, "width": 460.0, "height": 500.0}],
+    }

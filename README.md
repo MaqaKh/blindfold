@@ -186,8 +186,9 @@ blindfold log --verify   # OK: 214 records, hash chain intact
 blindfold replay         # writes blindfold-replay.html: what the model saw, frame by frame
 ```
 
-The log stores hashes of the original and sent frames, the masked boxes, and a
-small thumbnail of the cleaned frame. It never stores the original screenshot,
+The log stores hashes of the original and sent frames, the masked boxes, the
+display size and the blocked apps' window bounds behind those boxes (in points),
+and a small thumbnail of the cleaned frame. It never stores the original screenshot,
 your API key, or typed secrets (those are masked in the log too).
 
 Thumbnails are 480 px wide, which is enough to see what was masked but not to

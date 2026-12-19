@@ -169,6 +169,17 @@ def create_app(
                 "thumb": thumb,
                 "cached": False,
             }
+            if screen is not None:
+                # Geometry behind the app masks, in points, so an odd mask can be traced
+                # back to what the window source reported. Other apps' windows stay out.
+                record["screen"] = {
+                    "width": screen.width,
+                    "height": screen.height,
+                    "blocked_windows": [
+                        {"app": w.app, "x": w.x, "y": w.y, "width": w.width, "height": w.height}
+                        for w in screen.windows if policy.is_blocked_app(w.app)
+                    ],
+                }
             if policy.save_full_frames:
                 record["full"] = audit.save_full_frame(out, mime)
             ctx = FrameContext(img.width, img.height, result.masks, lines)
