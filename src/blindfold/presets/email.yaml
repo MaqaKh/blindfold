@@ -1,0 +1,20 @@
+version: 1
+description: Hide mail apps, and ask before the agent sends anything from them.
+
+blocked_apps:
+  - Mail
+  - Microsoft Outlook
+  - Spark
+  - Superhuman
+  - Mimestream
+  - Airmail
+
+detectors: [email]
+
+action_rules:
+  - name: ask-before-sending-mail
+    decision: ask
+    when:
+      kind: click
+      app: [Mail, Microsoft Outlook, Spark, Superhuman, Mimestream, Airmail]
+      target_text: [send, send now, reply all, forward]

@@ -1,0 +1,22 @@
+version: 1
+description: Hide personal chat apps, and ask before the agent does anything in them.
+
+blocked_apps:
+  - Messages
+  - WhatsApp
+  - Signal
+  - Telegram
+  - Discord
+  - Messenger
+  - Viber
+  - WeChat
+  - LINE
+
+regions:
+  - {name: notifications, x: -400, y: 24, width: 400, height: 180}
+
+action_rules:
+  - name: ask-before-acting-in-chat-apps
+    decision: ask
+    when:
+      app: [Messages, WhatsApp, Signal, Telegram, Discord, Messenger, Viber, WeChat, LINE]
