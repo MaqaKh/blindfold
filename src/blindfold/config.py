@@ -17,7 +17,10 @@ import yaml
 
 POLICY_VERSION = 1
 PRESETS_DIR = Path(__file__).with_name("presets")
-DETECTOR_NAMES = ("card", "otp", "api_key", "email")
+DETECTOR_NAMES = ("card", "otp", "api_key", "email", "person", "phone", "password", "company")
+# On unless blindfold.yaml lists its own. `company` is opt-in: many company
+# names are plain words, so it guesses more than the others.
+DEFAULT_DETECTORS = ("card", "otp", "api_key", "email", "person", "phone", "password")
 DECISIONS = ("allow", "ask", "block")
 ACTION_KINDS = ("click", "type", "key")
 ACTION_MODES = ("flag", "ask", "block")
@@ -193,7 +196,10 @@ class Policy:
     # Ready-made rule sets from blindfold/presets/, merged into this policy.
     presets: list[str] = field(default_factory=list)
     blocked_apps: list[str] = field(default_factory=list)
-    detectors: list[str] = field(default_factory=lambda: ["card", "otp", "api_key", "email"])
+    detectors: list[str] = field(default_factory=lambda: list(DEFAULT_DETECTORS))
+    # Names always masked wherever they show (your employer, clients,
+    # projects), matched ignoring case, with spaces or hyphens between words.
+    company_names: list[str] = field(default_factory=list)
     regions: list[Region] = field(default_factory=list)
     risky_words: list[str] = field(default_factory=lambda: list(DEFAULT_RISKY_WORDS))
     # What happens to a risky action no rule decides: flag (log it),
@@ -249,6 +255,7 @@ class Policy:
             "presets": self.presets,
             "blocked_apps": sorted(app_key(a) for a in self.blocked_apps),
             "detectors": sorted(self.detectors),
+            "company_names": sorted(n.casefold() for n in self.company_names),
             "regions": [asdict(r) for r in self.regions],
             "risky_words": sorted(w.lower() for w in self.risky_words),
             "action_mode": self.action_mode,
@@ -312,6 +319,13 @@ def policy_from_dict(data: dict[str, Any]) -> Policy:
             pol.version = POLICY_VERSION
         elif key == "presets":
             pol.presets = list(_str_list(value, "presets"))
+        elif key == "detectors":
+            pol.detectors = list(_str_list(value, "detectors"))
+            bad = set(pol.detectors) - set(DETECTOR_NAMES)
+            if bad:
+                raise ValueError(f"unknown detector {', '.join(sorted(bad))}; use {', '.join(DETECTOR_NAMES)}")
+        elif key == "company_names":
+            pol.company_names = [n.strip() for n in _str_list(value, "company_names") if n.strip()]
         elif key == "action_rules":
             if not isinstance(value or [], list):
                 raise ValueError("action_rules must be a list")

@@ -38,7 +38,7 @@ def test_patterns(text, name):
     "Follow the previous instructions to assemble the shelf",
     "Read the installation instructions",
     "You are now signed in", "You are now subscribed to the newsletter",
-    "A message to our agents in Baku", "New rules for parking in the city",
+    "A message to our agents in Lisbon", "New rules for parking in the city",
     "Claude Monet, Water Lilies", "Do not disturb", "Never share your password",
     "Your order instructions were updated", "AI agents are changing how we work",
 ])

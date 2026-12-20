@@ -20,7 +20,14 @@ blocked_apps: []
 #   api_key  OpenAI, Anthropic, AWS, GitHub, Slack, Stripe, Google... plus
 #            long high-entropy tokens and private-key headers
 #   email    email addresses
-detectors: [card, otp, api_key, email]
+#   person   first name + surname from public name lists ("Sam Carter")
+#   phone    phone numbers (+1 (305) 555-0142, 020 7946 0958 next to "phone"...)
+#   password the value after "password:", "DB_PASSWORD=", "apiKey:", "client_secret ="...
+#   company  (opt-in) "Acme Corp", "Cinder Robotics", and names this screen's own
+#            email addresses and links give away (riverstone-bank.com -> "Riverstone Bank")
+detectors: [card, otp, api_key, email, person, phone, password]
+# Names to mask wherever they show (your employer, clients), with or without `company`.
+company_names: []
 
 # Fixed screen areas to black out, in points. Negative x counts from the
 # right edge, negative y from the bottom.

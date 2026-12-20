@@ -154,6 +154,13 @@ systems) feeds these detectors:
 | `otp` | 4-8 digit codes on or right under a line with "code", "OTP", "verification"... (dates are skipped) |
 | `api_key` | OpenAI, Anthropic, AWS, GitHub, Slack, Stripe, Google, Hugging Face, GitLab keys, JWTs, private-key headers, and long high-entropy tokens |
 | `email` | email addresses |
+| `person` | a first name followed by a surname, both from public name lists (about 10,000 first names from US Social Security records, 89,000 surnames from the US Census). No model, nothing downloaded at run time. Two everyday words in a row ("Rose Gold", "Mark Read") and product names ("Claude Code") are left alone |
+| `phone` | phone numbers: international (`+44 20 7946 0958`) and North American (`(415) 555-0145`) formats anywhere, other digit groups next to "phone", "mobile", "tel"... Dates, times, IP addresses and year ranges are skipped |
+| `password` | the value after a label like `password:`, `DB_PASSWORD=`, `apiKey:`, `client_secret =`, `token: Bearer ...`, or on the line under a lone "Password" label. The label stays visible. Types and references in code (`token: string`, `os.environ[...]`) are skipped |
+| `company` | off unless you add it. Capitalised words before a company suffix ("Acme Corp", "Cinder Robotics"), and names the frame's own email addresses and links give away (`nadia@riverstone-bank.com` masks "Riverstone Bank" elsewhere on screen). Many company names are plain words, so this one guesses more |
+
+`company_names: [Acme Widgets, ...]` masks names you list wherever they show,
+whatever `detectors` says.
 
 **Fixed regions.** For example the notification area, so a login code in a
 banner never goes out.
@@ -324,7 +331,8 @@ To try a policy on one screenshot: `blindfold mask shot.png clean.png`.
 version: 1
 presets: [password-managers, messaging, email]
 blocked_apps: [Notes]
-detectors: [card, otp, api_key, email]
+detectors: [card, otp, api_key, email, person, phone, password]   # add company to guess company names
+company_names: []        # always masked: your employer, clients
 regions:
   - {name: notifications, x: -400, y: 24, width: 400, height: 180}  # negative x = from the right
 action_rules:
@@ -353,6 +361,48 @@ Image URLs are fetched, cleaned and sent inline. Frames the agent resends as
 history are cleaned once and sent byte-for-byte the same, so the provider's
 prompt cache keeps working.
 
+## ScreenLeak score
+
+[ScreenLeak](https://github.com/screenpipe/screenleak) is an open benchmark of
+screenshots with every piece of private data boxed and labelled. We run
+Blindfold's OCR and text detectors on its public sample (30 images, 25 with
+private data, at ScreenLeak commit `8c531ce`) and score the masks the way the
+benchmark's own scorer does: a box counts as caught when a mask of the same
+label overlaps it with IoU of at least 0.30. An image is zero-leak when every
+box on it is caught. App blocking and fixed regions aren't part of the score.
+
+| Blindfold | OCR | Zero-leak | False alarms on clean images |
+|---|---|---|---|
+| 0.3.0 (card, otp, api_key, email) | Apple Vision, Mac | 16% (4/25) | 0/5 |
+| 0.3.0 (card, otp, api_key, email) | RapidOCR, Linux | 12% (3/25) | 0/5 |
+| this change, default detectors | Apple Vision, Mac | not run yet | |
+| this change, default detectors | RapidOCR, Linux | 12% (3/25) | 0/5 |
+| this change, with `company` on | RapidOCR, Linux | 20% (5/25) | 0/5 |
+
+Boxes caught by label, RapidOCR:
+
+| Label | 0.3.0 | Default detectors now | With `company` |
+|---|---|---|---|
+| Person | 0/60 | 40/60 | 40/60 |
+| Email | 22/22 | 22/22 | 22/22 |
+| Phone | 0/6 | 6/6 | 6/6 |
+| Secret | 9/11 | 10/11 | 10/11 |
+| Company | 0/10 | 0/10 | 7/10 |
+| URL, repo, channel, address | 0/24 | 0/24 | 0/24 |
+
+The zero-leak number moves slowly because almost every screenshot with private
+data also shows a private URL, repo name, channel name or street address,
+which Blindfold doesn't detect yet, and a single missed box makes the whole
+image a leak. In mail lists the benchmark boxes a whole row while Blindfold
+masks just the name, so some names that are hidden still don't count.
+
+To reproduce:
+
+```bash
+git clone https://github.com/screenpipe/screenleak ~/dev/screenleak
+python scripts/screenleak.py ~/dev/screenleak/image
+```
+
 ## Limits
 
 - Window positions come from macOS only. On Linux and Windows, OCR masking and
@@ -362,6 +412,12 @@ prompt cache keeps working.
   took the screenshot. A window moved or opened in that instant can be masked
   where it was, and in one Mac test a frame was masked completely. OCR still
   runs on the whole frame.
+- `person` needs both a first name and a surname it knows, written like a
+  name. A first name alone ("Hi Linus"), a lowercase user name, or a surname
+  outside the US Census list is missed. Street addresses, channel names and
+  private URLs or repo names aren't detected yet.
+- If your `blindfold.yaml` lists `detectors` itself, add `person`, `phone`
+  and `password` to it to get the new detectors.
 - OCR masking is only as good as the OCR. Very small or stylised text can be
   missed, which is why app blocking comes first.
 - No WebSocket or realtime streams yet, and no live video feeds.

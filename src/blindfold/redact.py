@@ -176,9 +176,18 @@ def text_masks(policy: Policy, lines: list[OcrLine]) -> list[Mask]:
     out = []
     # Sort top to bottom so `context` is the line above.
     ordered = sorted(lines, key=lambda l: (l.box[1], l.box[0]))
+    # Company names: the ones you listed, plus (with the `company` detector)
+    # the ones this frame's own email addresses and links give away.
+    terms = list(policy.company_names)
+    if "company" in policy.detectors:
+        terms += detectors.frame_terms(l.text for l in ordered)
     prev = ""
     for line in ordered:
-        for hit in detectors.scan(line.text, policy.detectors, context=prev):
+        hits = detectors.scan(line.text, policy.detectors, context=prev)
+        if terms:
+            hits += [h for h in detectors.find_terms(line.text, terms)
+                     if not any(h.start < o.end and o.start < h.end for o in hits)]
+        for hit in hits:
             out.append(Mask(hit.kind, hit.kind, _span_box(line, hit.start, hit.end)))
         prev = line.text
     return out
@@ -220,11 +229,11 @@ class Redactor:
         # and nothing inside a blocked app is ever handed to a detector.
         pre = paint(image, masks, label=False) if masks else image.convert("RGB")
         look = self.policy.on_injection != "off"
-        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.risky_words or look) else []
+        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.company_names or self.policy.risky_words or look) else []
         injection = find_injection(lines) if look else []
         if self.policy.on_injection == "redact":
             masks += [Mask("injection", "injection", box) for hit in injection for box in hit.boxes]
-        if self.policy.detectors:
+        if self.policy.detectors or self.policy.company_names:
             for m in text_masks(self.policy, lines):
                 if not _inside_any(m.box, masks):
                     masks.append(m)

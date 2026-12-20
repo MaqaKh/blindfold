@@ -25,7 +25,8 @@ switch a protection off.
 | Key | What it does | Default |
 | --- | --- | --- |
 | `blocked_apps` | Apps whose windows are blacked out wherever they are on screen. Names as macOS shows them in the menu bar. | `[]` |
-| `detectors` | Text detectors run on the OCR of each frame: `card`, `otp`, `api_key`, `email`. | all four |
+| `detectors` | Text detectors run on the OCR of each frame: `card`, `otp`, `api_key`, `email`, `person`, `phone`, `password`, `company`. See the README for what each one masks. `company` is off unless you add it. | all but `company` |
+| `company_names` | Names masked wherever they show, ignoring case, with spaces or hyphens between their words: your employer, clients, projects. Works whatever `detectors` says. | `[]` |
 | `regions` | Fixed screen areas to black out, in points: `{name, x, y, width, height}`. Negative `x` counts from the right edge, negative `y` from the bottom. | `[]` |
 | `fail_closed` | If an image can't be inspected, refuse the request instead of sending it raw. | `true` |
 
@@ -65,7 +66,7 @@ Conditions under `when`. A list matches if any of its items matches.
 | `app` | The action lands in one of these apps. A click lands in the window under it. Typing and key presses go to the front app. |
 | `blocked_app` | `true`: the action lands in an app from `blocked_apps` (or inside one of their masked windows). `false`: it doesn't. |
 | `target_text` | One of these words or phrases appears in the text at the click, or near it (within about 48 points, which catches a field's label). For `type`, the text around the last click that was let through in the past two minutes, which is usually the field being typed into. Whole words, any case. |
-| `detects` | Typed text holds a `card`, `otp`, `api_key` or `email`, by the same detectors that mask frames. |
+| `detects` | Typed text holds a `card`, `otp`, `api_key`, `email`, `person`, `phone`, `password` or `company`, by the same detectors that mask frames. |
 | `keys` | A key press is one of these combos. `cmd`, `command`, `super` and `meta` are the same key; so are `ctrl` and `control`, and `alt`, `option` and `opt`. Order doesn't matter: `shift+cmd+q` is `cmd+shift+q`. |
 
 A rule with no `when` matches every action, which makes a catch-all last
