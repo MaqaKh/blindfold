@@ -294,3 +294,6 @@ blindfold receipts stats    # counts: masks, decisions, answers
 What signing can't do: a program running as you can ask the Keychain for the
 key, as Blindfold does. And records cut off the end of the log leave a shorter
 log that still verifies.
+
+A receipt says that you approved, not whether by Touch ID or password: macOS
+only tells Blindfold that the check passed.

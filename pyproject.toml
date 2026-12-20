@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blindfold-proxy"
-version = "0.2.0"
+version = "0.3.0"
 description = "A local privacy firewall for screen agents. Your agent sees the task, not your passwords."
 readme = "README.md"
 requires-python = ">=3.11"
