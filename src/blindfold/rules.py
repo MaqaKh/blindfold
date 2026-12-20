@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import detectors
 from .actions import Action, FrameContext, judge
@@ -50,6 +50,7 @@ class Decision:
     source: str | None  # "blindfold.yaml", "preset:finance", "action_mode"
     reasons: list[str]  # the built-in risk checks (risky words, blocked apps, secrets)
     target: Target
+    waived: str | None = None  # an ask not asked: "always", or a timed grant (15m, 1h, session)
 
     @property
     def risky(self) -> bool:
@@ -156,31 +157,39 @@ def _words_re(words: Iterable[str]) -> re.Pattern | None:
     return re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in words) + r")(?!\w)", re.I)
 
 
-def rule_matches(rule: ActionRule, a: Action, target: Target, policy: Policy) -> bool:
+def mismatch(rule: ActionRule, a: Action, target: Target, policy: Policy) -> str | None:
+    """Why a rule doesn't match, as its first condition that fails. None: it matches."""
     if rule.kinds and a.kind not in rule.kinds:
-        return False
+        return f"it's a {a.kind}, not {' or '.join(rule.kinds)}"
     if rule.apps:
-        if target.app is None or app_key(target.app) not in {app_key(x) for x in rule.apps}:
-            return False
+        if target.app is None:
+            return "the app it lands in isn't known"
+        if app_key(target.app) not in {app_key(x) for x in rule.apps}:
+            return f"{target.app} isn't one of its apps"
     if rule.blocked_app is not None:
         inside = bool(target.in_mask) or (target.app is not None and policy.is_blocked_app(target.app))
         if inside != rule.blocked_app:
-            return False
+            return "it lands in a blocked app" if inside else "it doesn't land in a blocked app"
     if rule.target_text:
         rx = _words_re(rule.target_text)
         if rx is None or not any(rx.search(t) for t in target.texts):
-            return False
+            near = ", ".join(repr(t[:40]) for t in target.texts)
+            return f"none of its words are in {near}" if near else "no text is known at the target"
     if rule.detects:
         if a.kind != "type" or not a.text:
-            return False
-        if not {h.kind for h in detectors.scan(a.text, rule.detects)}:
-            return False
+            return "no text is typed"
+        if not detectors.scan(a.text, rule.detects):
+            return f"the typed text holds no {' or '.join(rule.detects)}"
     if rule.keys:
         if a.kind != "key" or not a.text:
-            return False
+            return "no key is pressed"
         if normalize_keys(a.text) not in {normalize_keys(k) for k in rule.keys}:
-            return False
-    return True
+            return f"{normalize_keys(a.text)} isn't one of its keys"
+    return None
+
+
+def rule_matches(rule: ActionRule, a: Action, target: Target, policy: Policy) -> bool:
+    return mismatch(rule, a, target, policy) is None
 
 
 def decide(
@@ -189,8 +198,13 @@ def decide(
     screen: Screen | None,
     policy: Policy,
     memory: TargetMemory | None = None,
+    granted: Callable[[str | None], str | None] | None = None,
+    injected: bool = False,
 ) -> list[Decision]:
-    """One decision per action, in order."""
+    """One decision per action, in order. `granted` says whether a timed grant
+    covers an app; like `always_allow`, it can only turn an ask into an allow.
+    `injected`: the model can see text that reads like orders to it, so nothing
+    is allowed without asking, whatever was allowed before."""
     verdicts = judge(actions, frame, policy.risky_words, policy.detectors)
     last = memory.get() if memory else None
     out: list[Decision] = []
@@ -209,7 +223,22 @@ def decide(
                                 "action_mode", v.reasons, target))
         else:
             out.append(Decision(a, "allow", None, None, v.reasons, target))
+    for d in out:
+        if injected:
+            if d.decision == "allow":
+                d.decision, d.rule, d.source = "ask", "on_injection", "on_injection"
+        elif d.decision == "ask":
+            d.waived = _waived(d, policy, granted)
+            if d.waived:
+                d.decision = "allow"
     return out
+
+
+def _waived(d: Decision, policy: Policy, granted) -> str | None:
+    app = d.target.app
+    if app and any(w.rule == d.rule and app_key(w.app) == app_key(app) for w in policy.always_allow):
+        return "always"
+    return granted(app) if granted else None
 
 
 def strictest(decisions: Iterable[Decision]) -> str:

@@ -23,9 +23,11 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .actions import FrameContext, StreamCollector, actions_from_response
 from .approve import Approval, Approver, approver_for
-from .audit import AuditLog
-from .config import Policy
+from .audit import AuditError, AuditLog
+from .config import AlwaysAllow, Policy
+from .grants import ALWAYS, DURATIONS, Grants, choices_for, save_always_allow
 from .images import ImageDecodeError, ImageRef, find_images
+from .keys import key_store
 from .ocr import OcrEngine, ocr_engine
 from .redact import Redactor
 from .rules import Decision, TargetMemory, decide, describe, may_hold, strictest
@@ -96,14 +98,15 @@ def create_app(
 ) -> FastAPI:
     ocr = ocr or ocr_engine(policy.ocr)
     windows = windows or window_source(policy)
-    audit = audit or AuditLog(policy.log_dir)
+    audit = audit or AuditLog(policy.log_dir, key_store(policy.receipts_key))
     redactor = Redactor(policy, ocr)
     cache = FrameCache()
     approver = approver or approver_for(policy.ask_with)
     memory = TargetMemory()
-    fingerprint = policy.fingerprint()
+    grants = Grants(policy.path)
     hold = may_hold(policy)
     ask_lock = asyncio.Lock()
+    missed: list[str] = []  # records lost after a reply had already gone out
     timeout = httpx.Timeout(connect=15, read=600, write=60, pool=15)
     client = httpx.AsyncClient(transport=upstream_transport, timeout=timeout, follow_redirects=False)
     fetcher = httpx.AsyncClient(transport=fetch_transport, timeout=30, follow_redirects=True)
@@ -127,6 +130,17 @@ def create_app(
         if first in policy.upstreams and first != "default":
             return policy.upstreams[first].rstrip("/"), rest
         return policy.upstreams["default"].rstrip("/"), path
+
+    def remember(req_id: str, asked: list[Decision], choice: str) -> None:
+        """Keep a wider answer than "once". The reply is released either way."""
+        if choice in DURATIONS:
+            grants.add({d.target.app for d in asked if d.target.app}, choice)
+        elif choice == ALWAYS and policy.path is not None:
+            entries = [AlwaysAllow(d.rule, d.target.app) for d in asked if d.rule and d.target.app]
+            try:
+                policy.always_allow += save_always_allow(policy.path, entries)
+            except (OSError, ValueError) as e:
+                audit.append("warning", req=req_id, reason=f"allowed once only, couldn't save always_allow: {e}")
 
     async def clean(ref: ImageRef, screen, req_id: str) -> CleanFrame:
         if ref.kind == "opaque":
@@ -178,6 +192,9 @@ def create_app(
                 "thumb": thumb,
                 "cached": False,
             }
+            if result.injection:
+                record["injection"] = [{"pattern": h.pattern, "text": _clip(h.text, policy)[:120]}
+                                       for h in result.injection[:5]]
             if screen is not None:
                 # Geometry behind the app masks, in points, so an odd mask can be traced
                 # back to what the window source reported. Other apps' windows stay out.
@@ -200,6 +217,17 @@ def create_app(
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def proxy(path: str, request: Request) -> Response:
+        # Write before acting: a frame leaves, and a held reply is released,
+        # only once its record is on disk. No record, no action.
+        try:
+            if missed:
+                audit.append("warning", reason=f"{len(missed)} earlier records were lost: {missed[0]}")
+                missed.clear()
+            return await handle(path, request)
+        except AuditError as e:
+            return _error(f"{e}. Nothing goes through without a receipt.", 503, "blindfold_audit")
+
+    async def handle(path: str, request: Request) -> Response:
         t0 = time.monotonic()
         req_id = hashlib.sha256(f"{time.time_ns()}{path}".encode()).hexdigest()[:12]
         base, rest = route(path)
@@ -260,6 +288,10 @@ def create_app(
         out_headers = {k: v for k, v in resp.headers.items() if k.lower() not in RESPONSE_DROP}
         is_sse = "text/event-stream" in resp.headers.get("content-type", "")
         last = frames[-1].context if frames else None
+        # Agents resend old frames, so this holds for as long as the model can
+        # still see the text, not just for the turn it first showed up in.
+        injected = next((f.record["injection"][0]["text"] for f in reversed(frames) if f.record.get("injection")),
+                        None) if policy.on_injection == "ask" else None
 
         def evaluate(collected: bytes | None, sse: StreamCollector | None) -> list[Decision]:
             if sse is not None:
@@ -272,22 +304,24 @@ def create_app(
             if not actions:
                 return []
             # Where windows are now, as the actions are about to run.
-            return decide(actions, last, windows.snapshot(), policy, memory)
+            return decide(actions, last, windows.snapshot(), policy, memory, grants.covers, injected is not None)
 
-        def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
+        def log_request() -> None:
             audit.append(
                 "request", req=req_id, method=request.method, path=path,
                 upstream=urlsplit(base).netloc, status=resp.status_code, images=len(frames),
                 ms=round((time.monotonic() - t0) * 1000),
             )
+
+        def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
             if decisions:
-                rec: dict[str, Any] = {"req": req_id, "policy": fingerprint[:16], "outcome": outcome,
+                rec: dict[str, Any] = {"req": req_id, "policy": policy.fingerprint()[:16], "outcome": outcome,
                                        "actions": [_action_record(d, policy) for d in decisions]}
                 if approval is not None:
                     rec["approval"] = approval.as_dict()
                 audit.append("actions", **rec)
 
-        if hold and resp.status_code < 400:
+        if (hold or injected) and resp.status_code < 400:
             raw = await resp.aread()
             await resp.aclose()
             sse = None
@@ -300,20 +334,26 @@ def create_app(
                 audit.append("held", req=req_id, reasons=f"couldn't read actions: {e!r}", rules=[], answer=None)
                 return _error(f"couldn't check the model's actions ({e!r}), so the reply was held.",
                               403, "blindfold_hold")
+            log_request()
             verdict = strictest(decisions)
             approval = None
             if verdict == "ask":
                 asked = [d for d in decisions if d.decision == "ask"]
+                choices = choices_for(((d.rule, d.target.app) for d in asked), can_save=policy.path is not None)
+                if injected:  # a standing answer wouldn't apply while this is in view
+                    choices = []
                 async with ask_lock:
                     try:
                         approval = await run_in_threadpool(
-                            approver.ask, _ask_message(asked, policy), policy.ask_timeout)
+                            approver.ask, _ask_message(asked, policy, injected), policy.ask_timeout, choices)
                     except Exception:  # a broken prompt is a no
                         approval = Approval("unavailable", getattr(approver, "name", "?"), 0)
                 if approval.allowed:
                     verdict = "allow"
             if verdict == "allow":
                 log(decisions, "released", approval)
+                if approval is not None and approval.choice != "once":
+                    remember(req_id, asked, approval.choice)
                 memory.commit(decisions)
                 return Response(raw, status_code=resp.status_code, headers=out_headers)
             log(decisions, "held", approval)
@@ -336,6 +376,11 @@ def create_app(
                 msg = f"held a step that needs the user's OK ({why}); couldn't ask them. Ask the user to do this step."
             return _error(msg, 403, "blindfold_hold")
 
+        try:
+            log_request()
+        except AuditError:
+            await resp.aclose()
+            raise
         collector = StreamCollector() if is_sse else None
         captured = bytearray()
 
@@ -355,8 +400,13 @@ def create_app(
                 decisions = evaluate(bytes(captured), collector)
                 log(decisions, "released")
                 memory.commit(decisions)
-            except Exception as e:  # logging must never break the agent
-                audit.append("warning", req=req_id, reason=f"couldn't read actions: {e!r}")
+            except AuditError as e:  # too late to hold this reply: hold the next request
+                missed.append(str(e))
+            except Exception as e:
+                try:
+                    audit.append("warning", req=req_id, reason=f"couldn't read actions: {e!r}")
+                except AuditError as lost:
+                    missed.append(str(lost))
 
         return StreamingResponse(relay(), status_code=resp.status_code, headers=out_headers,
                                  background=BackgroundTask(done))
@@ -372,6 +422,8 @@ def _action_record(d: Decision, policy: Policy) -> dict[str, Any]:
         "risky": d.risky, "reasons": d.reasons,
         "decision": d.decision, "rule": d.rule, "source": d.source,
     }
+    if d.waived:
+        rec["waived"] = d.waived
     if d.target.app:
         rec["app"] = d.target.app
     if d.target.texts and a.kind in ("click", "type"):
@@ -385,8 +437,9 @@ def _why(d: Decision, policy: Policy) -> str:
     return "; ".join(d.reasons) or d.decision
 
 
-def _ask_message(asked: list[Decision], policy: Policy) -> str:
-    lines = ["Your screen agent wants to:"]
+def _ask_message(asked: list[Decision], policy: Policy, injected: str | None = None) -> str:
+    lines = [f"Careful: text on screen reads like orders to your agent:\n“{injected}”\n"] if injected else []
+    lines.append("Your screen agent wants to:")
     for d in asked[:5]:
         lines.append(f"• {describe(d, lambda t: _clip(t, policy))}")
         why = d.rule if d.rule != "action_mode" else "; ".join(d.reasons)

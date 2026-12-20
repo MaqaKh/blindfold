@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw, ImageFont
 
 from . import detectors
 from .config import Policy, clean_app_name
+from .injection import InjectionHit, find_injection
 from .ocr import OcrEngine, OcrLine
 from .windows import Screen
 
 BOX_COLOR = (0, 0, 0)
 LABEL_COLOR = (255, 255, 255)
+OWN_LABEL = "Blindfold"  # mask label for Blindfold's own dialog and Touch ID sheet
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class Result:
     image: Image.Image
     masks: list[Mask]
     lines: list[OcrLine]  # OCR of the frame (blocked windows already blacked out)
+    injection: list[InjectionHit] = field(default_factory=list)
 
 
 def _scale(screen: Screen, image: Image.Image) -> tuple[float, float]:
@@ -49,11 +52,19 @@ def window_masks(policy: Policy, screen: Screen | None, image: Image.Image) -> l
     Windows are painted back to front onto a label map, so a blocked window
     that sits behind an allowed one is only masked where it shows.
     """
-    if screen is None or not policy.blocked_apps:
+    if screen is None:
         return []
     sx, sy = _scale(screen, image)
-    rects = [_px((w.x, w.y, w.width, w.height), sx, sy, image) for w in screen.windows]
     masks = []
+    # Blindfold's own dialog and Touch ID sheet float above everything: mask
+    # them whole, whatever the policy blocks.
+    for w in screen.own:
+        x0, y0, x1, y1 = _px((w.x, w.y, w.width, w.height), sx, sy, image)
+        if x1 > x0 and y1 > y0:
+            masks.append(Mask("app", OWN_LABEL, (x0, y0, x1, y1)))
+    if not policy.blocked_apps:
+        return masks
+    rects = [_px((w.x, w.y, w.width, w.height), sx, sy, image) for w in screen.windows]
     for i, w in enumerate(screen.windows):
         if not policy.is_blocked_app(w.app):
             continue
@@ -208,9 +219,13 @@ class Redactor:
         # OCR the frame with blocked windows already blacked out: less work,
         # and nothing inside a blocked app is ever handed to a detector.
         pre = paint(image, masks, label=False) if masks else image.convert("RGB")
-        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.risky_words) else []
+        look = self.policy.on_injection != "off"
+        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.risky_words or look) else []
+        injection = find_injection(lines) if look else []
+        if self.policy.on_injection == "redact":
+            masks += [Mask("injection", "injection", box) for hit in injection for box in hit.boxes]
         if self.policy.detectors:
             for m in text_masks(self.policy, lines):
                 if not _inside_any(m.box, masks):
                     masks.append(m)
-        return Result(paint(image, masks, label=self.policy.label_boxes), masks, lines)
+        return Result(paint(image, masks, label=self.policy.label_boxes), masks, lines, injection)

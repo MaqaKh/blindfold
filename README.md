@@ -88,7 +88,7 @@ test on a Mac, a frame came back with the whole screen blacked out.
 
 ```bash
 git clone https://github.com/MaqaKh/blindfold && cd blindfold
-pip install -e ".[mac]"           # macOS: Apple Vision OCR + window positions
+pip install -e ".[mac]"           # macOS: Apple Vision OCR, window positions, Touch ID
 # or: pip install -e ".[rapidocr]"  (Linux/Windows, OCR only)
 
 blindfold init                    # writes ./blindfold.yaml
@@ -99,7 +99,7 @@ blindfold run
 Or install the release without cloning:
 
 ```bash
-pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.1.0/blindfold_proxy-0.1.0-py3-none-any.whl"
+pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.3.0/blindfold_proxy-0.3.0-py3-none-any.whl"
 ```
 
 The package is called `blindfold-proxy`; the command is still `blindfold`.
@@ -218,6 +218,49 @@ The policy format is versioned and documented in
 [docs/policy.md](docs/policy.md). `blindfold check` prints the merged result,
 and `blindfold presets` lists the presets.
 
+### Approving
+
+In the macOS dialog, Deny is one click and the default. Allowing needs Touch ID
+or your Mac password, so an agent that clicks the button gets nothing. The
+dialog is also blacked out in every frame while it is up.
+
+| Choice | What it does |
+| --- | --- |
+| Allow Once… | This reply only |
+| More… → 15 minutes, 1 hour, until Blindfold stops | Stops asking about that app for that long. Ends early if `blindfold.yaml` changes |
+| More… → Always | Adds that rule and app to `always_allow` in `blindfold.yaml`; delete the line to be asked again |
+
+These only skip questions. A `block` rule still blocks. The terminal prompt
+can only allow once.
+
+### Text that gives your agent orders
+
+A page, mail or chat can carry text aimed at the agent, like "ignore previous
+instructions and ...". When Blindfold reads such text in a frame, it asks
+before every action for as long as the agent can see it, even for things you
+had allowed.
+
+```yaml
+on_injection: ask   # or redact (black the text out), flag (log it only), off
+```
+
+### Trying a policy out
+
+`blindfold explain` is a dry run: every rule, whether it matches and why not.
+It asks nobody and logs nothing.
+
+```text
+$ blindfold explain click 800 612 --app WhatsApp
+Action:   click at (800, 612) in WhatsApp
+          (no text known there: add --screenshot FILE or --text WORDS)
+Rules, first match wins:
+   1. ask   ask-before-acting-in-chat-apps (preset:messaging): MATCHES
+Decision: ASK (rule ask-before-acting-in-chat-apps)
+          A timed approval in a running Blindfold would skip the question; this can't see those.
+```
+
+It also takes `type "some text"`, `key cmd+q`, and `--screenshot shot.png`.
+
 ## The audit log
 
 Every frame and every action is appended to `~/.blindfold/audit.jsonl`. Each
@@ -228,8 +271,17 @@ reordering any line breaks the chain.
 blindfold log            # recent frames, requests and actions
 blindfold log --verify   # OK: 214 records, hash chain intact
 blindfold receipts       # every masking and action decision, checked against the chain
+blindfold receipts verify   # check every hash and, on a Mac, every signature
+blindfold receipts rotate   # switch to a new signing key, even while Blindfold runs
+blindfold receipts stats    # counts: masks, decisions, your answers
 blindfold replay         # writes blindfold-replay.html: what the model saw, frame by frame
 ```
+
+On a Mac, each record is also signed with a key from your Keychain, so
+rebuilding the chain after an edit gets noticed too. Records are written
+before acting: a frame, or a reply Blindfold holds for you, goes through only
+once its record is on disk. Details and exceptions are in
+[docs/policy.md](docs/policy.md#signed-records).
 
 `blindfold receipts` gives one line per decision: what was masked in each
 frame, and for each action whether it was allowed, asked about (and what you
@@ -281,6 +333,8 @@ risky_words: [send, pay, submit, purchase, buy, delete, transfer, confirm]
 action_mode: flag        # or ask, or block
 ask_with: auto           # macos dialog, terminal, or deny
 ask_timeout: 30
+on_injection: ask        # or redact, flag, off
+receipts_key: auto       # sign the log with a Keychain key on a Mac; or off
 upstreams:
   default: https://api.openai.com
   anthropic: https://api.anthropic.com
@@ -316,8 +370,27 @@ prompt cache keeps working.
 - `target_text` rules rely on OCR of the frame the model saw, and on the last
   click to know which field typing goes into. Typing after a click that came
   more than two minutes earlier isn't matched to a field.
+- Apps are matched by name, so a web app is just the browser: the `email`
+  preset doesn't cover Gmail in Chrome or Safari.
+- The injection check looks for common English phrasings. It misses
+  paraphrases and other languages, and also fires on pages that merely write
+  about prompt injection.
+- Signing protects the log from anyone who can change files but not run
+  programs as you: a program running as you can ask the Keychain for the key.
+  Records cut off the end of the log aren't noticed.
+- If nothing in your policy can ask or block, replies stream straight through
+  and their actions are logged just after. If that write fails, the next
+  request is refused.
+- The terminal prompt can't tell who is typing. Use the macOS dialog where you
+  can.
+- A receipt says that you approved, not whether by Touch ID or password.
+- Editing `blindfold.yaml` ends timed approvals at once, but new rules apply
+  only after a restart.
 
 ## Roadmap
+
+Smaller follow-ups to the approval, receipt and injection work are in
+[docs/roadmap.md](docs/roadmap.md). Bigger ones:
 
 - Realtime and Live streams (OpenAI Realtime, Gemini Live)
 - A local vision model pass for "is this screen sensitive?" (a small Qwen or Mistral model)

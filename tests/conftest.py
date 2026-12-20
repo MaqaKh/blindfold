@@ -124,3 +124,30 @@ def desktop() -> Desktop:
 @pytest.fixture
 def static_windows() -> StaticWindows:
     return StaticWindows(SCREEN_W, SCREEN_H, list(WINDOWS))
+
+
+class MemoryKeys:
+    """A KeyStore that lives in the test, not in the Keychain."""
+
+    def __init__(self):
+        self.keys, self.anchors = {}, {}
+
+    def create(self):
+        kid = f"k{len(self.keys) + 1}"
+        self.keys[kid] = kid.encode() * 16
+        return kid
+
+    def get(self, kid):
+        return self.keys.get(kid)
+
+    def anchor(self, log):
+        return self.anchors.get(str(log))
+
+    def set_anchor(self, log, data):
+        self.anchors[str(log)] = data
+
+
+@pytest.fixture(autouse=True)
+def no_real_keychain(monkeypatch):
+    for module in ("cli", "proxy"):
+        monkeypatch.setattr(f"blindfold.{module}.key_store", lambda setting: None)

@@ -23,7 +23,7 @@ class FakeApprover:
         self.answer = answer
         self.asked = []
 
-    def ask(self, message, timeout):
+    def ask(self, message, timeout, choices=()):
         self.asked.append((message, timeout))
         return Approval(self.answer, self.name, 3)
 
@@ -165,7 +165,7 @@ def test_a_crashing_prompt_counts_as_no(tmp_path, desktop):
     class Broken:
         name = "broken"
 
-        def ask(self, message, timeout):
+        def ask(self, message, timeout, choices=()):
             raise RuntimeError("no display")
 
     up = Upstream()

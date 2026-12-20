@@ -10,6 +10,7 @@ import sys
 from dataclasses import dataclass
 from typing import Protocol
 
+from . import ownui
 from .config import Policy, clean_app_name
 
 
@@ -27,6 +28,8 @@ class Screen:
     width: float  # points
     height: float
     windows: tuple[Window, ...]  # front-most first
+    # Blindfold's own dialog and Touch ID sheet, at any layer. Always masked.
+    own: tuple[Window, ...] = ()
 
 
 class WindowSource(Protocol):
@@ -63,25 +66,34 @@ class QuartzWindows:  # pragma: no cover - needs macOS
         opts = Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements
         infos = Q.CGWindowListCopyWindowInfo(opts, Q.kCGNullWindowID) or []
         main = Q.CGDisplayBounds(Q.CGMainDisplayID())
-        windows = []
-        for info in infos:
-            # Layer 0 is ordinary app windows; higher layers are the menu bar,
-            # Dock, notifications and overlays (masked via `regions` instead).
-            if int(info.get("kCGWindowLayer", 0)) != 0:
-                continue
-            if float(info.get("kCGWindowAlpha", 1.0)) == 0.0:
-                continue
-            b = info.get("kCGWindowBounds") or {}
-            windows.append(
-                Window(
-                    app=clean_app_name(str(info.get("kCGWindowOwnerName", ""))),
-                    x=float(b.get("X", 0)),
-                    y=float(b.get("Y", 0)),
-                    width=float(b.get("Width", 0)),
-                    height=float(b.get("Height", 0)),
-                )
-            )
-        return Screen(float(main.size.width), float(main.size.height), tuple(windows))
+        windows, own = split_windows(infos)
+        return Screen(float(main.size.width), float(main.size.height), windows, own)
+
+
+def split_windows(infos) -> tuple[tuple[Window, ...], tuple[Window, ...]]:
+    """Quartz window infos (front to back) to app windows and Blindfold's own."""
+    windows, own = [], []
+    for info in infos:
+        if float(info.get("kCGWindowAlpha", 1.0)) == 0.0:
+            continue
+        b = info.get("kCGWindowBounds") or {}
+        pid = info.get("kCGWindowOwnerPID")
+        w = Window(
+            app=clean_app_name(str(info.get("kCGWindowOwnerName", ""))),
+            x=float(b.get("X", 0)),
+            y=float(b.get("Y", 0)),
+            width=float(b.get("Width", 0)),
+            height=float(b.get("Height", 0)),
+        )
+        # Our dialog is a modal panel (layer 8) and the Touch ID sheet sits
+        # higher still, so these are picked out before the layer check.
+        if ownui.is_own(int(pid) if pid is not None else None, w.app):
+            own.append(w)
+        # Layer 0 is ordinary app windows; higher layers are the menu bar,
+        # Dock, notifications and overlays (masked via `regions` instead).
+        elif int(info.get("kCGWindowLayer", 0)) == 0:
+            windows.append(w)
+    return tuple(windows), tuple(own)
 
 
 def window_source(policy: Policy) -> WindowSource:

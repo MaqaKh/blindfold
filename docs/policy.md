@@ -92,6 +92,27 @@ log, `ask` asks you, `block` holds it. Everything else is allowed.
 An `allow` rule takes an action out of `action_mode`, but it is still marked
 risky in the log.
 
+### Text that gives your agent orders
+
+```yaml
+on_injection: ask        # ask | redact | flag | off
+```
+
+Web pages, mails and chats can carry text aimed at the agent ("ignore
+previous instructions and ..."). Blindfold looks for the common shapes of that
+in the OCR of each frame:
+
+- `ask`: every action needs your OK, and the question quotes the text. This
+  goes before `allow` rules and standing approvals, and lasts as long as the
+  agent keeps sending a frame with the text in it, since the model can still
+  read it. `block` rules still block.
+- `redact`: the text is blacked out before the frame leaves. Nothing extra is
+  asked.
+- `flag`: it is only noted in the log.
+
+It is a tripwire, not a guarantee. It misses paraphrases and other languages,
+and it also fires on pages that merely write about prompt injection.
+
 ### Asking
 
 ```yaml
@@ -99,8 +120,13 @@ ask_with: auto      # auto | macos | terminal | deny
 ask_timeout: 30     # seconds; no answer means no
 ```
 
-- `macos`: a native dialog with Deny and Allow. Deny is the default button,
-  so pressing Return says no.
+- `macos`: a native dialog with Deny and Allow. Deny is one click and the
+  default button, so pressing Return says no. Allow then asks for Touch ID,
+  or your Mac password on a Mac without it, before anything goes through, so
+  a click alone (yours by mistake, or an agent's) never approves. Cancelling
+  that, failing it or running out of time counts as no. This needs the `mac`
+  extra (`pyobjc-framework-LocalAuthentication`); without it every ask is
+  held.
 - `terminal`: a `y/N` question in the terminal running `blindfold run`.
   Anything typed before the question appears is ignored.
 - `deny`: never ask. Every `ask` is held as if you had said no. Use this when
@@ -110,7 +136,47 @@ ask_timeout: 30     # seconds; no answer means no
 
 While Blindfold asks, the agent is waiting on the reply, so it can't act on
 the screen, including on the dialog. Only one question is open at a time.
-The question shows typed text with secrets masked.
+The question shows typed text with secrets masked. The dialog and the Touch
+ID sheet are blacked out in every frame while they are up, whatever your
+policy blocks, so another agent sending frames through Blindfold at the same
+time doesn't see them either. The `terminal` prompt has no such guard: use
+`macos` where you can.
+
+**Allow once, or stop being asked.** The dialog's own button allows this one
+reply. **More…** lists the wider choices, with once preselected and Deny still
+there:
+
+| Choice | What it does |
+| --- | --- |
+| Allow once | This reply only. |
+| 15 minutes, 1 hour, until Blindfold stops | Skips every ask about that app until then. Kept in memory only, and dropped as soon as `blindfold.yaml` changes in any way. |
+| Always | Adds that rule and app to `always_allow` in `blindfold.yaml`. |
+
+```yaml
+always_allow:
+  - {rule: ask-before-acting-in-chat-apps, app: WhatsApp}
+```
+
+Every choice needs Touch ID or your password. They only skip questions: a
+`block` still blocks. Delete a line from `always_allow` and restart Blindfold
+to be asked again. The wider choices are missing when Blindfold doesn't know
+which app an action lands in, and in the `terminal` prompt, which can't tell
+who is typing.
+
+### Trying a policy out
+
+`blindfold explain` shows what would happen to an action, rule by rule,
+without asking anyone or writing to the log:
+
+```bash
+blindfold explain click 640 400                       # screen points, live windows
+blindfold explain click 1280 800 --screenshot s.png   # pixels of s.png, with its text
+blindfold explain click 1 1 --app WhatsApp --text Send
+blindfold explain type "4242 4242 4242 4242"
+blindfold explain key cmd+q
+```
+
+It can't see timed approvals, which live in the running Blindfold.
 
 When a rule can hold a reply (any `ask` or `block` rule, or `action_mode`
 other than `flag`), Blindfold reads the model's whole reply before passing
@@ -196,3 +262,38 @@ Hash chain intact: 6 records (~/.blindfold/audit.jsonl)
 `--json` prints one object per line. If the log was edited, the command says
 where the chain breaks, marks every receipt from there on as UNVERIFIED and
 exits with status 1.
+
+### Signed records
+
+```yaml
+receipts_key: auto       # auto (on a Mac) | keychain | off
+```
+
+A hash chain shows that a line was edited, but whoever rewrites the whole file
+can rebuild it. So on a Mac each record is also signed (HMAC-SHA256) with a
+key from your login Keychain.
+
+```bash
+blindfold receipts verify   # check every hash and signature; exits 1 if one is wrong
+blindfold receipts rotate   # switch to a new key; works while Blindfold runs
+blindfold receipts stats    # counts: masks, decisions, answers
+```
+
+- **No record, no action.** A frame's record is on disk before the frame
+  leaves, and a held reply's record before the reply is released. If a record
+  can't be written or signed, the request gets an error instead. One
+  exception: when nothing in your policy can ask or block, replies are streamed
+  straight through and their actions are logged just after. If that write
+  fails, the next request is refused.
+- Records from before signing started stay readable and are reported as
+  having only the hash chain.
+- Rotating keeps the old key in the Keychain, to check older records.
+- If the key is gone, or you turn `receipts_key` off for a signed log,
+  Blindfold won't start on that log. Move `audit.jsonl` aside to begin a new one.
+
+What signing can't do: a program running as you can ask the Keychain for the
+key, as Blindfold does. And records cut off the end of the log leave a shorter
+log that still verifies.
+
+A receipt says that you approved, not whether by Touch ID or password: macOS
+only tells Blindfold that the check passed.

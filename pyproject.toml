@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blindfold-proxy"
-version = "0.2.0"
+version = "0.3.0"
 description = "A local privacy firewall for screen agents. Your agent sees the task, not your passwords."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -42,10 +42,11 @@ Issues = "https://github.com/MaqaKh/blindfold/issues"
 Changelog = "https://github.com/MaqaKh/blindfold/releases"
 
 [project.optional-dependencies]
-# Apple Vision OCR and on-screen window positions on macOS.
+# Apple Vision OCR, on-screen window positions and Touch ID approvals on macOS.
 mac = [
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-LocalAuthentication>=10; sys_platform == 'darwin'",
 ]
 # Cross-platform OCR fallback (ONNX, runs on CPU).
 rapidocr = ["rapidocr-onnxruntime>=1.2"]
@@ -59,6 +60,8 @@ packages = ["src/blindfold"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/blindfold", "tests", "scripts", "docs", "README.md", "LICENSE", "blindfold.example.yaml", "pyproject.toml"]
+# The demo GIF and MP4 are for the README on GitHub (linked by URL), not the package.
+exclude = ["docs/*.gif", "docs/*.mp4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
