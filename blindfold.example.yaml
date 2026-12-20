@@ -43,6 +43,11 @@ risky_words: [send, pay, submit, purchase, buy, delete, transfer, confirm]
 # flag = let it through and mark it in the log; ask = ask you; block = hold it.
 action_mode: flag
 
+# On-screen text that reads like orders to the agent ("ignore previous
+# instructions"): ask = ask before every action while it can see it;
+# redact = black it out; flag = log it only; off.
+on_injection: ask
+
 # How "ask" asks: auto | macos (a dialog) | terminal | deny (never ask; hold).
 ask_with: auto
 ask_timeout: 30   # seconds; no answer means no
@@ -59,6 +64,8 @@ upstreams:
 fail_closed: true
 
 log_dir: ~/.blindfold
+# Sign log records with a key from the Keychain: auto (on a Mac) | keychain | off
+receipts_key: auto
 # Small JPEG thumbnails of each cleaned frame are always kept in log_dir/frames.
 # Set this to also keep full-size cleaned frames (after masking, never raw)
 # for `blindfold replay`. Uses much more disk.

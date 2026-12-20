@@ -172,7 +172,8 @@ gets one of three decisions:
 - **allow**: it goes through.
 - **ask**: Blindfold holds the reply and asks you, in a macOS dialog or in the
   terminal. No answer in 30 seconds means no. In the dialog, Deny is one click
-  and Allow needs Touch ID or your Mac password, so only you can approve.
+  and Allow needs Touch ID or your Mac password, so only you can approve. You
+  can allow once, stop being asked about that app for a while, or always.
 - **block**: the reply is held, and the agent gets an error telling it to
   leave this step to you.
 
@@ -219,6 +220,11 @@ The policy format is versioned and documented in
 [docs/policy.md](docs/policy.md). `blindfold check` prints the merged result,
 and `blindfold presets` lists the presets.
 
+**Text that gives your agent orders.** When a frame holds text like "ignore
+previous instructions", Blindfold asks before every action while the agent can
+see it. `on_injection` can black it out instead. It is a tripwire that misses
+paraphrases, not a guarantee.
+
 ## The audit log
 
 Every frame and every action is appended to `~/.blindfold/audit.jsonl`. Each
@@ -229,8 +235,15 @@ reordering any line breaks the chain.
 blindfold log            # recent frames, requests and actions
 blindfold log --verify   # OK: 214 records, hash chain intact
 blindfold receipts       # every masking and action decision, checked against the chain
+blindfold receipts verify   # check every hash and, on a Mac, every signature
+blindfold receipts stats    # counts: masks, decisions, answers
+blindfold explain click 640 400   # dry run: which rule would decide, and why
 blindfold replay         # writes blindfold-replay.html: what the model saw, frame by frame
 ```
+
+On a Mac, records are also signed with a key from your Keychain, so rewriting
+the whole file doesn't go unnoticed either, and nothing goes through unless its
+record could be written. See [docs/policy.md](docs/policy.md#signed-records).
 
 `blindfold receipts` gives one line per decision: what was masked in each
 frame, and for each action whether it was allowed, asked about (and what you
