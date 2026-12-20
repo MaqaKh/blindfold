@@ -31,6 +31,7 @@ class Receipt:
     detail: str
     rule: str | None = None
     answer: str | None = None  # allow | deny | timeout | unavailable | not_asked
+    choice: str | None = None  # once | 15m | 1h | session | always, when the answer was allow
     outcome: str | None = None  # released | held
     policy: str | None = None
     verified: bool = True
@@ -57,6 +58,8 @@ def _action_detail(a: dict) -> str:
         s += f" {'into' if a.get('kind') == 'type' else 'on'} {a['target'][:40]!r}"
     if a.get("app"):
         s += f" in {a['app']}"
+    if a.get("waived"):
+        s += f" (not asked: allowed {'always' if a['waived'] == 'always' else 'for ' + a['waived']})"
     if a.get("reasons"):
         s += " [" + "; ".join(a["reasons"]) + "]"
     return s
@@ -84,7 +87,8 @@ def receipts(path: Path, keys: KeyStore | None = None) -> Iterator[Receipt]:
             detail += f" · sent sha256 {rec.get('out_sha256', '')[:12]}"
             yield Receipt(item=None, kind="mask", decision="masked" if labels else "clean", detail=detail, **base)
         elif k == "actions":
-            answer = (rec.get("approval") or {}).get("answer")
+            approval = rec.get("approval") or {}
+            answer = approval.get("answer")
             for i, a in enumerate(rec.get("actions", []), 1):
                 decision = a.get("decision") or ("flag" if a.get("risky") else "allow")
                 if decision == "allow" and a.get("risky"):
@@ -92,6 +96,7 @@ def receipts(path: Path, keys: KeyStore | None = None) -> Iterator[Receipt]:
                 yield Receipt(
                     item=i, kind="action", decision=decision, detail=_action_detail(a),
                     rule=a.get("rule"), answer=answer if decision == "ask" else None,
+                    choice=approval.get("choice") if decision == "ask" else None,
                     outcome=rec.get("outcome"), policy=rec.get("policy"), **base,
                 )
         elif k == "key":
@@ -109,6 +114,8 @@ def format_receipt(r: Receipt) -> str:
     decision = r.decision.upper()
     if r.answer:
         decision += f"→{'ALLOWED' if r.answer == 'allow' else r.answer.upper()}"
+        if r.choice not in (None, "once"):
+            decision += f" ({r.choice})"
     elif r.kind == "action" and r.outcome == "held" and r.decision != "block":
         decision += " (held)"
     s = f"{r.id:<8} {r.hash[:10]}  {when}  {r.kind:<7} {decision:<14} {r.detail}"

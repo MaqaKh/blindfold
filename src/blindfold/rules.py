@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import detectors
 from .actions import Action, FrameContext, judge
@@ -50,6 +50,7 @@ class Decision:
     source: str | None  # "blindfold.yaml", "preset:finance", "action_mode"
     reasons: list[str]  # the built-in risk checks (risky words, blocked apps, secrets)
     target: Target
+    waived: str | None = None  # an ask not asked: "always", or a timed grant (15m, 1h, session)
 
     @property
     def risky(self) -> bool:
@@ -189,8 +190,10 @@ def decide(
     screen: Screen | None,
     policy: Policy,
     memory: TargetMemory | None = None,
+    granted: Callable[[str | None], str | None] | None = None,
 ) -> list[Decision]:
-    """One decision per action, in order."""
+    """One decision per action, in order. `granted` says whether a timed grant
+    covers an app; like `always_allow`, it can only turn an ask into an allow."""
     verdicts = judge(actions, frame, policy.risky_words, policy.detectors)
     last = memory.get() if memory else None
     out: list[Decision] = []
@@ -209,7 +212,19 @@ def decide(
                                 "action_mode", v.reasons, target))
         else:
             out.append(Decision(a, "allow", None, None, v.reasons, target))
+    for d in out:
+        if d.decision == "ask":
+            d.waived = _waived(d, policy, granted)
+            if d.waived:
+                d.decision = "allow"
     return out
+
+
+def _waived(d: Decision, policy: Policy, granted) -> str | None:
+    app = d.target.app
+    if app and any(w.rule == d.rule and app_key(w.app) == app_key(app) for w in policy.always_allow):
+        return "always"
+    return granted(app) if granted else None
 
 
 def strictest(decisions: Iterable[Decision]) -> str:

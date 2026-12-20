@@ -94,6 +94,23 @@ class ActionRule:
     source: str = "blindfold.yaml"
 
 
+@dataclass(frozen=True)
+class AlwaysAllow:
+    """Don't ask when this rule asks about this app. Never overrides a block."""
+
+    rule: str
+    app: str
+
+
+def parse_always_allow(value: Any) -> list[AlwaysAllow]:
+    out = []
+    for i, d in enumerate(value or []):
+        if not isinstance(d, dict) or set(d) != {"rule", "app"} or not all(isinstance(v, str) and v for v in d.values()):
+            raise ValueError(f"always_allow[{i}] must be a mapping with rule and app")
+        out.append(AlwaysAllow(d["rule"], clean_app_name(d["app"])))
+    return out
+
+
 _RULE_KEYS = {"name", "decision", "when"}
 _WHEN_KEYS = {"kind", "app", "blocked_app", "target_text", "detects", "keys"}
 
@@ -183,6 +200,8 @@ class Policy:
     action_mode: str = "flag"
     # allow / ask / block rules for clicks, typing and key presses.
     action_rules: list[ActionRule] = field(default_factory=list)
+    # Asks answered for good: {rule, app} pairs, added from the ask dialog.
+    always_allow: list[AlwaysAllow] = field(default_factory=list)
     # How "ask" asks: auto | macos (a dialog) | terminal | deny (never ask; hold).
     ask_with: str = "auto"
     # Seconds to wait for an answer. No answer means no.
@@ -210,6 +229,8 @@ class Policy:
     # default: full frames take far more disk than thumbnails.
     save_full_frames: bool = False
 
+    path = None  # the file this came from, if any (no annotation: not a setting)
+
     def is_blocked_app(self, app: str) -> bool:
         a = app_key(app)
         return bool(a) and any(app_key(b) == a for b in self.blocked_apps)
@@ -227,6 +248,7 @@ class Policy:
             "risky_words": sorted(w.lower() for w in self.risky_words),
             "action_mode": self.action_mode,
             "action_rules": [asdict(r) for r in self.action_rules],
+            "always_allow": sorted([a.rule, app_key(a.app)] for a in self.always_allow),
             "ask_with": self.ask_with,
             "ask_timeout": self.ask_timeout,
             "fail_closed": self.fail_closed,
@@ -252,14 +274,18 @@ def load_policy(path: str | os.PathLike | None = None) -> Policy:
         else [Path("blindfold.yaml"), Path.home() / ".config" / "blindfold" / "blindfold.yaml"]
     )
     data: dict[str, Any] = {}
+    found = None
     for p in candidates:
         if p.is_file():
             data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            found = p.resolve()
             break
     else:
         if path:
             raise FileNotFoundError(path)
-    return policy_from_dict(data)
+    pol = policy_from_dict(data)
+    pol.path = found
+    return pol
 
 
 def policy_from_dict(data: dict[str, Any]) -> Policy:
@@ -284,6 +310,10 @@ def policy_from_dict(data: dict[str, Any]) -> Policy:
             if not isinstance(value or [], list):
                 raise ValueError("action_rules must be a list")
             pol.action_rules = [parse_rule(r, "blindfold.yaml", i) for i, r in enumerate(value or [])]
+        elif key == "always_allow":
+            if not isinstance(value or [], list):
+                raise ValueError("always_allow must be a list")
+            pol.always_allow = parse_always_allow(value)
         elif key == "action_mode":
             if value not in ACTION_MODES:
                 raise ValueError(f"action_mode must be one of {', '.join(ACTION_MODES)}")

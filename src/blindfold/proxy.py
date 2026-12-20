@@ -24,7 +24,8 @@ from . import __version__
 from .actions import FrameContext, StreamCollector, actions_from_response
 from .approve import Approval, Approver, approver_for
 from .audit import AuditError, AuditLog
-from .config import Policy
+from .config import AlwaysAllow, Policy
+from .grants import ALWAYS, DURATIONS, Grants, choices_for, save_always_allow
 from .images import ImageDecodeError, ImageRef, find_images
 from .keys import key_store
 from .ocr import OcrEngine, ocr_engine
@@ -102,7 +103,7 @@ def create_app(
     cache = FrameCache()
     approver = approver or approver_for(policy.ask_with)
     memory = TargetMemory()
-    fingerprint = policy.fingerprint()
+    grants = Grants(policy.path)
     hold = may_hold(policy)
     ask_lock = asyncio.Lock()
     missed: list[str] = []  # records lost after a reply had already gone out
@@ -129,6 +130,17 @@ def create_app(
         if first in policy.upstreams and first != "default":
             return policy.upstreams[first].rstrip("/"), rest
         return policy.upstreams["default"].rstrip("/"), path
+
+    def remember(req_id: str, asked: list[Decision], choice: str) -> None:
+        """Keep a wider answer than "once". The reply is released either way."""
+        if choice in DURATIONS:
+            grants.add({d.target.app for d in asked if d.target.app}, choice)
+        elif choice == ALWAYS and policy.path is not None:
+            entries = [AlwaysAllow(d.rule, d.target.app) for d in asked if d.rule and d.target.app]
+            try:
+                policy.always_allow += save_always_allow(policy.path, entries)
+            except (OSError, ValueError) as e:
+                audit.append("warning", req=req_id, reason=f"allowed once only, couldn't save always_allow: {e}")
 
     async def clean(ref: ImageRef, screen, req_id: str) -> CleanFrame:
         if ref.kind == "opaque":
@@ -285,7 +297,7 @@ def create_app(
             if not actions:
                 return []
             # Where windows are now, as the actions are about to run.
-            return decide(actions, last, windows.snapshot(), policy, memory)
+            return decide(actions, last, windows.snapshot(), policy, memory, grants.covers)
 
         def log_request() -> None:
             audit.append(
@@ -296,7 +308,7 @@ def create_app(
 
         def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
             if decisions:
-                rec: dict[str, Any] = {"req": req_id, "policy": fingerprint[:16], "outcome": outcome,
+                rec: dict[str, Any] = {"req": req_id, "policy": policy.fingerprint()[:16], "outcome": outcome,
                                        "actions": [_action_record(d, policy) for d in decisions]}
                 if approval is not None:
                     rec["approval"] = approval.as_dict()
@@ -320,16 +332,19 @@ def create_app(
             approval = None
             if verdict == "ask":
                 asked = [d for d in decisions if d.decision == "ask"]
+                choices = choices_for(((d.rule, d.target.app) for d in asked), can_save=policy.path is not None)
                 async with ask_lock:
                     try:
                         approval = await run_in_threadpool(
-                            approver.ask, _ask_message(asked, policy), policy.ask_timeout)
+                            approver.ask, _ask_message(asked, policy), policy.ask_timeout, choices)
                     except Exception:  # a broken prompt is a no
                         approval = Approval("unavailable", getattr(approver, "name", "?"), 0)
                 if approval.allowed:
                     verdict = "allow"
             if verdict == "allow":
                 log(decisions, "released", approval)
+                if approval is not None and approval.choice != "once":
+                    remember(req_id, asked, approval.choice)
                 memory.commit(decisions)
                 return Response(raw, status_code=resp.status_code, headers=out_headers)
             log(decisions, "held", approval)
@@ -398,6 +413,8 @@ def _action_record(d: Decision, policy: Policy) -> dict[str, Any]:
         "risky": d.risky, "reasons": d.reasons,
         "decision": d.decision, "rule": d.rule, "source": d.source,
     }
+    if d.waived:
+        rec["waived"] = d.waived
     if d.target.app:
         rec["app"] = d.target.app
     if d.target.texts and a.kind in ("click", "type"):
