@@ -1,11 +1,11 @@
 """Receipts: one line for every decision Blindfold made, checked against the
-hash chain of the audit log.
+hash chain (and, where there is a key, the MACs) of the audit log.
 
 A receipt is a masking decision (what was blacked out in a frame before it
 left), an action decision (allow, ask, block, and your answer when you were
 asked), or a refusal (a frame that couldn't be inspected, so nothing went
 out). Each one carries the log record's sequence number and hash, so it can
-be traced back to a line of audit.jsonl that `blindfold log --verify` checks.
+be traced back to a line of audit.jsonl that `blindfold receipts verify` checks.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .audit import read_records, verify
+from .keys import KeyStore
 
 
 @dataclass
@@ -25,7 +26,7 @@ class Receipt:
     hash: str
     ts: float
     req: str | None
-    kind: str  # mask | action | refused
+    kind: str  # mask | action | refused | key
     decision: str  # masked | clean | allow | flag | ask | block | refused
     detail: str
     rule: str | None = None
@@ -61,11 +62,11 @@ def _action_detail(a: dict) -> str:
     return s
 
 
-def receipts(path: Path) -> Iterator[Receipt]:
+def receipts(path: Path, keys: KeyStore | None = None) -> Iterator[Receipt]:
     path = Path(path)
     if not path.exists():
         return
-    res = verify(path)
+    res = verify(path, keys)
     # Records from the first bad line on can't be trusted.
     first_bad = res.count if not res.ok else None
     for rec in read_records(path):
@@ -93,6 +94,11 @@ def receipts(path: Path) -> Iterator[Receipt]:
                     rule=a.get("rule"), answer=answer if decision == "ask" else None,
                     outcome=rec.get("outcome"), policy=rec.get("policy"), **base,
                 )
+        elif k == "key":
+            what = f"rotated to {rec.get('new_kid')}" if rec.get("event") == "rotate" else "records are signed from here on"
+            if rec.get("replaces"):
+                what += f" (replaces a log keyed with {rec['replaces']})"
+            yield Receipt(item=None, kind="key", decision=str(rec.get("event")), detail=f"{rec.get('kid')}: {what}", **base)
         elif k == "refused":
             yield Receipt(item=None, kind="refused", decision="refused",
                           detail=str(rec.get("reason", ""))[:160], **base)

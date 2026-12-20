@@ -23,9 +23,10 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .actions import FrameContext, StreamCollector, actions_from_response
 from .approve import Approval, Approver, approver_for
-from .audit import AuditLog
+from .audit import AuditError, AuditLog
 from .config import Policy
 from .images import ImageDecodeError, ImageRef, find_images
+from .keys import key_store
 from .ocr import OcrEngine, ocr_engine
 from .redact import Redactor
 from .rules import Decision, TargetMemory, decide, describe, may_hold, strictest
@@ -96,7 +97,7 @@ def create_app(
 ) -> FastAPI:
     ocr = ocr or ocr_engine(policy.ocr)
     windows = windows or window_source(policy)
-    audit = audit or AuditLog(policy.log_dir)
+    audit = audit or AuditLog(policy.log_dir, key_store(policy.receipts_key))
     redactor = Redactor(policy, ocr)
     cache = FrameCache()
     approver = approver or approver_for(policy.ask_with)
@@ -104,6 +105,7 @@ def create_app(
     fingerprint = policy.fingerprint()
     hold = may_hold(policy)
     ask_lock = asyncio.Lock()
+    missed: list[str] = []  # records lost after a reply had already gone out
     timeout = httpx.Timeout(connect=15, read=600, write=60, pool=15)
     client = httpx.AsyncClient(transport=upstream_transport, timeout=timeout, follow_redirects=False)
     fetcher = httpx.AsyncClient(transport=fetch_transport, timeout=30, follow_redirects=True)
@@ -200,6 +202,17 @@ def create_app(
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def proxy(path: str, request: Request) -> Response:
+        # Write before acting: a frame leaves, and a held reply is released,
+        # only once its record is on disk. No record, no action.
+        try:
+            if missed:
+                audit.append("warning", reason=f"{len(missed)} earlier records were lost: {missed[0]}")
+                missed.clear()
+            return await handle(path, request)
+        except AuditError as e:
+            return _error(f"{e}. Nothing goes through without a receipt.", 503, "blindfold_audit")
+
+    async def handle(path: str, request: Request) -> Response:
         t0 = time.monotonic()
         req_id = hashlib.sha256(f"{time.time_ns()}{path}".encode()).hexdigest()[:12]
         base, rest = route(path)
@@ -274,12 +287,14 @@ def create_app(
             # Where windows are now, as the actions are about to run.
             return decide(actions, last, windows.snapshot(), policy, memory)
 
-        def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
+        def log_request() -> None:
             audit.append(
                 "request", req=req_id, method=request.method, path=path,
                 upstream=urlsplit(base).netloc, status=resp.status_code, images=len(frames),
                 ms=round((time.monotonic() - t0) * 1000),
             )
+
+        def log(decisions: list[Decision], outcome: str, approval: Approval | None = None) -> None:
             if decisions:
                 rec: dict[str, Any] = {"req": req_id, "policy": fingerprint[:16], "outcome": outcome,
                                        "actions": [_action_record(d, policy) for d in decisions]}
@@ -300,6 +315,7 @@ def create_app(
                 audit.append("held", req=req_id, reasons=f"couldn't read actions: {e!r}", rules=[], answer=None)
                 return _error(f"couldn't check the model's actions ({e!r}), so the reply was held.",
                               403, "blindfold_hold")
+            log_request()
             verdict = strictest(decisions)
             approval = None
             if verdict == "ask":
@@ -336,6 +352,11 @@ def create_app(
                 msg = f"held a step that needs the user's OK ({why}); couldn't ask them. Ask the user to do this step."
             return _error(msg, 403, "blindfold_hold")
 
+        try:
+            log_request()
+        except AuditError:
+            await resp.aclose()
+            raise
         collector = StreamCollector() if is_sse else None
         captured = bytearray()
 
@@ -355,8 +376,13 @@ def create_app(
                 decisions = evaluate(bytes(captured), collector)
                 log(decisions, "released")
                 memory.commit(decisions)
-            except Exception as e:  # logging must never break the agent
-                audit.append("warning", req=req_id, reason=f"couldn't read actions: {e!r}")
+            except AuditError as e:  # too late to hold this reply: hold the next request
+                missed.append(str(e))
+            except Exception as e:
+                try:
+                    audit.append("warning", req=req_id, reason=f"couldn't read actions: {e!r}")
+                except AuditError as lost:
+                    missed.append(str(lost))
 
         return StreamingResponse(relay(), status_code=resp.status_code, headers=out_headers,
                                  background=BackgroundTask(done))

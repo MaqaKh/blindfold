@@ -22,6 +22,7 @@ DECISIONS = ("allow", "ask", "block")
 ACTION_KINDS = ("click", "type", "key")
 ACTION_MODES = ("flag", "ask", "block")
 ASK_WITH = ("auto", "macos", "terminal", "deny")
+RECEIPTS_KEY = ("auto", "keychain", "off")
 
 def clean_app_name(name: str) -> str:
     """App name as a person would type it.
@@ -190,6 +191,9 @@ class Policy:
     host: str = "127.0.0.1"
     port: int = 7777
     log_dir: Path = field(default_factory=lambda: Path.home() / ".blindfold")
+    # Sign every audit record with a key from the macOS Keychain:
+    # auto (on a Mac) | keychain | off (hash chain only).
+    receipts_key: str = "auto"
     ocr: str = "auto"  # auto | vision | rapidocr | none
     windows: str = "auto"  # auto | quartz | static | none
     static_windows: list[StaticWindow] = field(default_factory=list)
@@ -288,6 +292,11 @@ def policy_from_dict(data: dict[str, Any]) -> Policy:
             if value not in ASK_WITH:
                 raise ValueError(f"ask_with must be one of {', '.join(ASK_WITH)}")
             pol.ask_with = value
+        elif key == "receipts_key":
+            value = "off" if value is False else value  # YAML reads a bare `off` as false
+            if value not in RECEIPTS_KEY:
+                raise ValueError(f"receipts_key must be one of {', '.join(RECEIPTS_KEY)}")
+            pol.receipts_key = value
         elif key == "ask_timeout":
             pol.ask_timeout = float(value)
             if not 1 <= pol.ask_timeout <= 600:

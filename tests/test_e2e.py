@@ -84,6 +84,7 @@ def stack(tmp_path_factory):
         "blocked_apps": ["1Password"],
         "upstreams": {"default": f"http://127.0.0.1:{prov.port}", "anthropic": f"http://127.0.0.1:{prov.port}"},
         "log_dir": str(tmp / "log"),
+        "receipts_key": "off",  # never the real Keychain in tests
         "ocr": "rapidocr",
         "windows": "static",
         "screen_width": SCREEN_W,

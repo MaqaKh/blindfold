@@ -68,6 +68,7 @@ def stack(tmp_path_factory):
         "ask_with": "deny",
         "upstreams": {"anthropic": f"http://127.0.0.1:{prov.port}"},
         "log_dir": str(tmp / "log"),
+        "receipts_key": "off",  # never the real Keychain in tests
         "ocr": "none",
         "windows": "static",
         "screen_width": SCREEN_W,
