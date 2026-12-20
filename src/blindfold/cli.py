@@ -1,4 +1,4 @@
-"""blindfold run | log | receipts | replay | mask | check | presets | init"""
+"""blindfold run | log | receipts | replay | mask | check | explain | presets | init"""
 
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def _summary(rec: dict) -> str:
 
 @app.command()
 def receipts(
-    what: str = typer.Argument("show", help="show | verify (check every record) | rotate (switch to a new key)"),
+    what: str = typer.Argument("show", help="show | verify (check every record) | rotate (switch to a new key) | stats (counts)"),
     config: Optional[Path] = typer.Option(None, "--config", "-c"),
     path: Optional[Path] = typer.Option(None, help="audit.jsonl to read (default: from config)"),
     last: int = typer.Option(50, help="Show the last N receipts (0 = all)"),
@@ -137,12 +137,12 @@ def receipts(
     as_json: bool = typer.Option(False, "--json", help="One JSON object per line"),
 ) -> None:
     """Show every masking and action decision, checked against the hash chain
-    and its signatures; or verify the whole log, or rotate its key."""
+    and its signatures; verify the whole log, rotate its key, or count."""
     from .receipts import format_receipt
     from .receipts import receipts as read_receipts
 
-    if what not in ("show", "verify", "rotate"):
-        raise typer.BadParameter(f"unknown: {what}; use show, verify or rotate")
+    if what not in ("show", "verify", "rotate", "stats"):
+        raise typer.BadParameter(f"unknown: {what}; use show, verify, rotate or stats")
     p, keys = _log_and_keys(config, path)
     if what == "verify":
         _print_verify(verify(p, keys), p)
@@ -163,6 +163,18 @@ def receipts(
         return
     if not p.exists():
         typer.echo(f"no log yet at {p}")
+        return
+    if what == "stats":
+        from .receipts import stats
+
+        s = stats(p)
+        if as_json:
+            typer.echo(json.dumps(s, ensure_ascii=False))
+            return
+        for k, v in s.items():
+            if isinstance(v, dict):
+                v = ", ".join(f"{name} {n}" for name, n in v.items()) or "none"
+            typer.echo(f"{k.replace('_', ' '):<34} {'-' if v is None else v}")
         return
     res = verify(p, keys)
     items = list(read_receipts(p, keys))
@@ -220,6 +232,31 @@ def check(config: Optional[Path] = typer.Option(None, "--config", "-c", help="Pa
             for k, v in d["when"].items()
         ) or "any action"
         typer.echo(f"  {i:>2}. {r.decision.upper():<5} {r.name}  [{when}]  from {r.source}")
+
+
+@app.command()
+def explain(
+    action: list[str] = typer.Argument(..., help="click X Y | type TEXT | key COMBO"),
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="Path to blindfold.yaml"),
+    screenshot: Optional[Path] = typer.Option(
+        None, "--screenshot", "-s", exists=True, dir_okay=False,
+        help="Screenshot to read; X and Y are then its pixels, otherwise screen points"),
+    in_app: Optional[str] = typer.Option(None, "--app", help="Pretend it lands in this app"),
+    text: Optional[str] = typer.Option(None, "--text", help="Pretend this text is at the target"),
+) -> None:
+    """Dry run: which rule would decide this action, and why not the others.
+    Asks nobody and logs nothing."""
+    from .explain import explain as explain_action
+    from .explain import parse_action
+
+    try:
+        policy = load_policy(config)
+        lines = explain_action(policy, parse_action(action), screenshot=screenshot, app=in_app, text=text)
+    except (ValueError, OSError) as e:
+        typer.secho(str(e), fg="red")
+        raise typer.Exit(1)
+    for line in lines:
+        typer.echo(line)
 
 
 @app.command()

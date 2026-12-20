@@ -157,31 +157,39 @@ def _words_re(words: Iterable[str]) -> re.Pattern | None:
     return re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in words) + r")(?!\w)", re.I)
 
 
-def rule_matches(rule: ActionRule, a: Action, target: Target, policy: Policy) -> bool:
+def mismatch(rule: ActionRule, a: Action, target: Target, policy: Policy) -> str | None:
+    """Why a rule doesn't match, as its first condition that fails. None: it matches."""
     if rule.kinds and a.kind not in rule.kinds:
-        return False
+        return f"it's a {a.kind}, not {' or '.join(rule.kinds)}"
     if rule.apps:
-        if target.app is None or app_key(target.app) not in {app_key(x) for x in rule.apps}:
-            return False
+        if target.app is None:
+            return "the app it lands in isn't known"
+        if app_key(target.app) not in {app_key(x) for x in rule.apps}:
+            return f"{target.app} isn't one of its apps"
     if rule.blocked_app is not None:
         inside = bool(target.in_mask) or (target.app is not None and policy.is_blocked_app(target.app))
         if inside != rule.blocked_app:
-            return False
+            return "it lands in a blocked app" if inside else "it doesn't land in a blocked app"
     if rule.target_text:
         rx = _words_re(rule.target_text)
         if rx is None or not any(rx.search(t) for t in target.texts):
-            return False
+            near = ", ".join(repr(t[:40]) for t in target.texts)
+            return f"none of its words are in {near}" if near else "no text is known at the target"
     if rule.detects:
         if a.kind != "type" or not a.text:
-            return False
-        if not {h.kind for h in detectors.scan(a.text, rule.detects)}:
-            return False
+            return "no text is typed"
+        if not detectors.scan(a.text, rule.detects):
+            return f"the typed text holds no {' or '.join(rule.detects)}"
     if rule.keys:
         if a.kind != "key" or not a.text:
-            return False
+            return "no key is pressed"
         if normalize_keys(a.text) not in {normalize_keys(k) for k in rule.keys}:
-            return False
-    return True
+            return f"{normalize_keys(a.text)} isn't one of its keys"
+    return None
+
+
+def rule_matches(rule: ActionRule, a: Action, target: Target, policy: Policy) -> bool:
+    return mismatch(rule, a, target, policy) is None
 
 
 def decide(

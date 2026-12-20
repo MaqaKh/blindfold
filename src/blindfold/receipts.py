@@ -10,9 +10,11 @@ be traced back to a line of audit.jsonl that `blindfold receipts verify` checks.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Iterator
 
 from .audit import read_records, verify
@@ -126,3 +128,41 @@ def format_receipt(r: Receipt) -> str:
     if not r.verified:
         s += "  · UNVERIFIED"
     return s
+
+
+def stats(path: Path) -> dict:
+    """Counts over the whole log: frames, masks, decisions and answers."""
+    masks: Counter[str] = Counter()
+    decisions: Counter[str] = Counter()
+    answers: Counter[str] = Counter()
+    rules: Counter[str] = Counter()
+    waits: list[int] = []
+    frames = flagged = refused = waived = 0
+    for rec in read_records(path):
+        k = rec.get("kind")
+        if k == "frame" and not rec.get("cached"):
+            frames += 1
+            flagged += bool(rec.get("injection"))
+            masks.update({m["label"] for m in rec.get("masks", [])})  # frames with this mask, not boxes
+        elif k == "refused":
+            refused += 1
+        elif k == "actions":
+            for a in rec.get("actions", []):
+                d = a.get("decision") or "allow"
+                decisions["flag" if d == "allow" and a.get("risky") else d] += 1
+                waived += bool(a.get("waived"))
+                if d != "allow" and a.get("rule"):
+                    rules[a["rule"]] += 1
+            ap = rec.get("approval")
+            if ap:
+                wide = ap.get("choice", "once") != "once"
+                answers[f"{ap['answer']} ({ap['choice']})" if wide else ap["answer"]] += 1
+                if ap["answer"] in ("allow", "deny"):
+                    waits.append(ap.get("ms", 0))
+    return {
+        "frames": frames, "frames_flagged": flagged, "frames_refused": refused,
+        "frames_with_mask": dict(masks.most_common()), "actions": dict(decisions.most_common()),
+        "asks_skipped_by_standing_approval": waived, "answers": dict(answers.most_common()),
+        "median_answer_ms": round(median(waits)) if waits else None,
+        "rules_that_asked_or_blocked": dict(rules.most_common()),
+    }
