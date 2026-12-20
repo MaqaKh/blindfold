@@ -192,6 +192,9 @@ def create_app(
                 "thumb": thumb,
                 "cached": False,
             }
+            if result.injection:
+                record["injection"] = [{"pattern": h.pattern, "text": _clip(h.text, policy)[:120]}
+                                       for h in result.injection[:5]]
             if screen is not None:
                 # Geometry behind the app masks, in points, so an odd mask can be traced
                 # back to what the window source reported. Other apps' windows stay out.
@@ -285,6 +288,10 @@ def create_app(
         out_headers = {k: v for k, v in resp.headers.items() if k.lower() not in RESPONSE_DROP}
         is_sse = "text/event-stream" in resp.headers.get("content-type", "")
         last = frames[-1].context if frames else None
+        # Agents resend old frames, so this holds for as long as the model can
+        # still see the text, not just for the turn it first showed up in.
+        injected = next((f.record["injection"][0]["text"] for f in reversed(frames) if f.record.get("injection")),
+                        None) if policy.on_injection == "ask" else None
 
         def evaluate(collected: bytes | None, sse: StreamCollector | None) -> list[Decision]:
             if sse is not None:
@@ -297,7 +304,7 @@ def create_app(
             if not actions:
                 return []
             # Where windows are now, as the actions are about to run.
-            return decide(actions, last, windows.snapshot(), policy, memory, grants.covers)
+            return decide(actions, last, windows.snapshot(), policy, memory, grants.covers, injected is not None)
 
         def log_request() -> None:
             audit.append(
@@ -314,7 +321,7 @@ def create_app(
                     rec["approval"] = approval.as_dict()
                 audit.append("actions", **rec)
 
-        if hold and resp.status_code < 400:
+        if (hold or injected) and resp.status_code < 400:
             raw = await resp.aread()
             await resp.aclose()
             sse = None
@@ -333,10 +340,12 @@ def create_app(
             if verdict == "ask":
                 asked = [d for d in decisions if d.decision == "ask"]
                 choices = choices_for(((d.rule, d.target.app) for d in asked), can_save=policy.path is not None)
+                if injected:  # a standing answer wouldn't apply while this is in view
+                    choices = []
                 async with ask_lock:
                     try:
                         approval = await run_in_threadpool(
-                            approver.ask, _ask_message(asked, policy), policy.ask_timeout, choices)
+                            approver.ask, _ask_message(asked, policy, injected), policy.ask_timeout, choices)
                     except Exception:  # a broken prompt is a no
                         approval = Approval("unavailable", getattr(approver, "name", "?"), 0)
                 if approval.allowed:
@@ -428,8 +437,9 @@ def _why(d: Decision, policy: Policy) -> str:
     return "; ".join(d.reasons) or d.decision
 
 
-def _ask_message(asked: list[Decision], policy: Policy) -> str:
-    lines = ["Your screen agent wants to:"]
+def _ask_message(asked: list[Decision], policy: Policy, injected: str | None = None) -> str:
+    lines = [f"Careful: text on screen reads like orders to your agent:\n“{injected}”\n"] if injected else []
+    lines.append("Your screen agent wants to:")
     for d in asked[:5]:
         lines.append(f"• {describe(d, lambda t: _clip(t, policy))}")
         why = d.rule if d.rule != "action_mode" else "; ".join(d.reasons)

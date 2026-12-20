@@ -191,9 +191,12 @@ def decide(
     policy: Policy,
     memory: TargetMemory | None = None,
     granted: Callable[[str | None], str | None] | None = None,
+    injected: bool = False,
 ) -> list[Decision]:
     """One decision per action, in order. `granted` says whether a timed grant
-    covers an app; like `always_allow`, it can only turn an ask into an allow."""
+    covers an app; like `always_allow`, it can only turn an ask into an allow.
+    `injected`: the model can see text that reads like orders to it, so nothing
+    is allowed without asking, whatever was allowed before."""
     verdicts = judge(actions, frame, policy.risky_words, policy.detectors)
     last = memory.get() if memory else None
     out: list[Decision] = []
@@ -213,7 +216,10 @@ def decide(
         else:
             out.append(Decision(a, "allow", None, None, v.reasons, target))
     for d in out:
-        if d.decision == "ask":
+        if injected:
+            if d.decision == "allow":
+                d.decision, d.rule, d.source = "ask", "on_injection", "on_injection"
+        elif d.decision == "ask":
             d.waived = _waived(d, policy, granted)
             if d.waived:
                 d.decision = "allow"

@@ -84,6 +84,8 @@ def receipts(path: Path, keys: KeyStore | None = None) -> Iterator[Receipt]:
             detail = f"{size[0]}x{size[1]} " + (", ".join(labels) if labels else "nothing to mask")
             if rec.get("cached"):
                 detail += " (resent, same masks)"
+            if rec.get("injection"):
+                detail += " · reads like orders to the agent: " + repr(rec["injection"][0]["text"][:60])
             detail += f" · sent sha256 {rec.get('out_sha256', '')[:12]}"
             yield Receipt(item=None, kind="mask", decision="masked" if labels else "clean", detail=detail, **base)
         elif k == "actions":

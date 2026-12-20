@@ -22,6 +22,7 @@ DECISIONS = ("allow", "ask", "block")
 ACTION_KINDS = ("click", "type", "key")
 ACTION_MODES = ("flag", "ask", "block")
 ASK_WITH = ("auto", "macos", "terminal", "deny")
+ON_INJECTION = ("ask", "redact", "flag", "off")
 RECEIPTS_KEY = ("auto", "keychain", "off")
 
 def clean_app_name(name: str) -> str:
@@ -198,6 +199,10 @@ class Policy:
     # What happens to a risky action no rule decides: flag (log it),
     # ask (hold the reply and ask you), block (hold it and tell the agent why).
     action_mode: str = "flag"
+    # On-screen text that reads like instructions to the agent: ask (before
+    # every action while the model can see it), redact (black it out),
+    # flag (log it only) or off.
+    on_injection: str = "ask"
     # allow / ask / block rules for clicks, typing and key presses.
     action_rules: list[ActionRule] = field(default_factory=list)
     # Asks answered for good: {rule, app} pairs, added from the ask dialog.
@@ -247,6 +252,7 @@ class Policy:
             "regions": [asdict(r) for r in self.regions],
             "risky_words": sorted(w.lower() for w in self.risky_words),
             "action_mode": self.action_mode,
+            "on_injection": self.on_injection,
             "action_rules": [asdict(r) for r in self.action_rules],
             "always_allow": sorted([a.rule, app_key(a.app)] for a in self.always_allow),
             "ask_with": self.ask_with,
@@ -322,6 +328,11 @@ def policy_from_dict(data: dict[str, Any]) -> Policy:
             if value not in ASK_WITH:
                 raise ValueError(f"ask_with must be one of {', '.join(ASK_WITH)}")
             pol.ask_with = value
+        elif key == "on_injection":
+            value = "off" if value is False else value  # YAML reads a bare `off` as false
+            if value not in ON_INJECTION:
+                raise ValueError(f"on_injection must be one of {', '.join(ON_INJECTION)}")
+            pol.on_injection = value
         elif key == "receipts_key":
             value = "off" if value is False else value  # YAML reads a bare `off` as false
             if value not in RECEIPTS_KEY:

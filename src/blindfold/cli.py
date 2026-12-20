@@ -207,6 +207,9 @@ def check(config: Optional[Path] = typer.Option(None, "--config", "-c", help="Pa
     typer.echo(f"Detectors: {', '.join(policy.detectors) or 'none'}")
     typer.echo(f"Regions: {', '.join(r.name for r in policy.regions) or 'none'}")
     typer.echo(f"Risky actions no rule decides: {policy.action_mode}")
+    typer.echo(f"Text that reads like orders to the agent: {policy.on_injection}")
+    if policy.always_allow:
+        typer.echo("Never asks again about: " + "; ".join(f"{a.rule} in {a.app}" for a in policy.always_allow))
     typer.echo(f"Ask with: {approver_for(policy.ask_with).name} ({policy.ask_with}), "
                f"no answer in {policy.ask_timeout:.0f} s means no")
     typer.echo(f"Action rules, first match wins ({len(policy.action_rules)}):")

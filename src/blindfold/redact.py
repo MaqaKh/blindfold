@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw, ImageFont
 
 from . import detectors
 from .config import Policy, clean_app_name
+from .injection import InjectionHit, find_injection
 from .ocr import OcrEngine, OcrLine
 from .windows import Screen
 
@@ -28,6 +29,7 @@ class Result:
     image: Image.Image
     masks: list[Mask]
     lines: list[OcrLine]  # OCR of the frame (blocked windows already blacked out)
+    injection: list[InjectionHit] = field(default_factory=list)
 
 
 def _scale(screen: Screen, image: Image.Image) -> tuple[float, float]:
@@ -217,9 +219,13 @@ class Redactor:
         # OCR the frame with blocked windows already blacked out: less work,
         # and nothing inside a blocked app is ever handed to a detector.
         pre = paint(image, masks, label=False) if masks else image.convert("RGB")
-        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.risky_words) else []
+        look = self.policy.on_injection != "off"
+        lines = self.ocr.read(pre) if (self.policy.detectors or self.policy.risky_words or look) else []
+        injection = find_injection(lines) if look else []
+        if self.policy.on_injection == "redact":
+            masks += [Mask("injection", "injection", box) for hit in injection for box in hit.boxes]
         if self.policy.detectors:
             for m in text_masks(self.policy, lines):
                 if not _inside_any(m.box, masks):
                     masks.append(m)
-        return Result(paint(image, masks, label=self.policy.label_boxes), masks, lines)
+        return Result(paint(image, masks, label=self.policy.label_boxes), masks, lines, injection)
