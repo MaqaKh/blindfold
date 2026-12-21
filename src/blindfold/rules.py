@@ -122,12 +122,15 @@ def click_target(a: Action, frame: FrameContext | None, screen: Screen | None) -
     return t
 
 
-def typing_target(memory: Target | None, screen: Screen | None) -> Target:
-    """Typing and key presses go to the front app, into the field the last
-    click landed on (if that click was recent)."""
+def typing_target(memory: Target | None, screen: Screen | None, same_reply: bool = False) -> Target:
+    """Typing and key presses go into the field the last click landed on (if
+    that click was recent). A click earlier in the same reply also decides the
+    app, since it brings that app to the front before the typing happens; the
+    window list still shows the app that was in front for the screenshot."""
     front = screen.windows[0].app if screen and screen.windows else None
     if memory is not None:
-        return Target(app=front or memory.app, texts=list(memory.texts), in_mask=memory.in_mask)
+        app = (memory.app or front) if same_reply else (front or memory.app)
+        return Target(app=app, texts=list(memory.texts), in_mask=memory.in_mask)
     return Target(app=front)
 
 
@@ -208,13 +211,15 @@ def decide(
     verdicts = judge(actions, frame, policy.risky_words, policy.detectors)
     last = memory.get() if memory else None
     out: list[Decision] = []
+    clicked = False  # a click earlier in this reply
     for v in verdicts:
         a = v.action
         if a.kind == "click":
             target = click_target(a, frame, screen)
             last = target  # a later `type` in the same reply goes into this field
+            clicked = True
         else:
-            target = typing_target(last, screen)
+            target = typing_target(last, screen, same_reply=clicked)
         rule = next((r for r in policy.action_rules if rule_matches(r, a, target, policy)), None)
         if rule is not None:
             out.append(Decision(a, rule.decision, rule.name, rule.source, v.reasons, target))

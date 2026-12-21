@@ -78,6 +78,18 @@ def test_typing_into_a_password_field_follows_the_click_in_the_same_reply():
     assert strictest(ds) == "ask"
 
 
+def test_typing_after_a_click_into_another_app_counts_as_that_app():
+    # Safari is in front for the screenshot; the reply clicks into 1Password's
+    # area of the screen first, so its typing goes to 1Password, not Safari.
+    p = pol({"name": "no-1p", "decision": "block", "when": {"app": ["1Password"]}})
+    ds = one(p, 'click 2000 900\ntype "hunter2"')
+    assert [d.target.app for d in ds] == ["1Password", "1Password"]
+    assert [d.decision for d in ds] == ["block", "block"]
+    # without a click in the reply, typing goes to the front app
+    (d,) = one(p, 'type "hunter2"')
+    assert (d.target.app, d.decision) == ("Safari", "allow")
+
+
 def test_typing_follows_the_last_released_click_across_requests():
     clock = [0.0]
     mem = TargetMemory(ttl=120, clock=lambda: clock[0])
