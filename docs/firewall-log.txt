@@ -1,0 +1,16 @@
+01:22:19 frame   1440x900 masked: WhatsApp, email, notifications
+01:22:19 request POST /anthropic/v1/messages -> api.anthropic.com 200 (1492 ms)
+01:22:19 actions click (700,318)
+01:22:19 frame   1440x900 masked: WhatsApp, email, notifications (cached)
+01:22:19 request POST /anthropic/v1/messages -> api.anthropic.com 200 (2 ms)
+01:22:19 actions click (220,672) RISKY: click on 'Pay $1,250.00' [ASK by ask-before-paying]  -> asked: deny  -> held
+01:22:19 held    rule ask-before-paying: click at (220, 672) on 'Pay $1,250.00' in Google Chrome
+01:22:19 frame   1440x900 masked: WhatsApp, email, notifications (cached)
+01:22:19 request POST /anthropic/v1/messages -> api.anthropic.com 200 (2 ms)
+01:22:19 actions click (150,546) | type RISKY: typing a card [BLOCK by never-type-card-numbers]  -> held
+01:22:19 held    rule never-type-card-numbers: type '[card]' into 'Card number' in Google Chrome
+01:22:19 frame   1440x900 masked: WhatsApp, email, notifications (cached)
+01:22:19 request POST /anthropic/v1/messages -> api.anthropic.com 200 (2 ms)
+01:22:19 actions key [BLOCK by no-quitting-apps]  -> held
+01:22:19 held    rule no-quitting-apps: press cmd+q in Google Chrome
+OK: 15 records, hash chain intact

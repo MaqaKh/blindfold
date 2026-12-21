@@ -1,21 +1,64 @@
 # Blindfold
 
-**Your screen agent sees the task, not your passwords.**
+**A firewall for what your screen agent clicks.**
 
-![Blindfold masking a desktop screenshot before it reaches the model](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/blindfold-demo.gif)
+![A screen agent clicks Pay, Blindfold asks for Touch ID and the user denies; then it blocks a typed card number and a cmd+q](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/firewall-demo.gif)
 
-Blindfold is a local privacy firewall for screen agents. It sits between your
-agent and the model as an HTTP proxy on `localhost:7777`. Before any
-screenshot leaves your machine, it blacks out the windows of apps you blocked
-and masks card numbers, one-time codes, API keys and email addresses. It reads
-the clicks and keystrokes the model sends back and allows them, asks you, or
-blocks them by your rules. It keeps a tamper-evident log of every frame that
-went out and every decision it made.
+Your agent's model answers with `left_click [220, 672]`. On its own, that's
+just a coordinate. Blindfold reads the reply before your agent does, finds
+what's under the click on the screen the model saw (here, a button that says
+**Pay $1,250.00**), and then allows it, asks you, or blocks it by your rules.
+Typing and key presses get the same treatment: "never type a card number",
+"ask before typing into anything labelled Password", "never press cmd+q".
 
-No changes to your agent. Change one setting, its model base URL, and every
-frame goes through Blindfold.
+```yaml
+presets: [finance]          # ask before Pay/Transfer/Checkout, never type a card number
+action_rules:
+  - name: no-quitting-apps
+    decision: block
+    when: {kind: key, keys: [cmd+q]}
+  - name: hands-off-my-bank
+    decision: block
+    when: {app: [Revolut, Wise]}
+```
 
-## See it work
+- **Asks happen on your Mac, not in the chat.** Deny is one click; Allow
+  needs Touch ID or your password, so an agent that clicks the dialog gets
+  nothing.
+- **The agent is told why.** A held step comes back as an error the agent
+  can read: *the user declined this step… Don't retry it; ask the user what
+  to do.*
+- **Every decision gets a receipt** in a signed, hash-chained log you can
+  verify and replay.
+- **What the model shouldn't see never leaves.** Blocked apps are blacked
+  out and card numbers, codes, keys and emails are masked in every
+  screenshot on the way out (the black boxes in the GIF).
+
+Blindfold is a local HTTP proxy on `localhost:7777`. No changes to your
+agent: point its model base URL at Blindfold and every screenshot and every
+action goes through it. It works with freefall, opensky, DeskDive and
+anything on the OpenAI, Anthropic, OpenRouter or Ollama APIs.
+
+The GIF is a real run: the proxy, OCR, rules and audit log are Blindfold's;
+the model and your answer are stand-ins, and the dialog is drawn. Rebuild it
+with `python scripts/demo_firewall.py`.
+
+## Why a firewall for clicks
+
+Agent firewalls already exist for tool calls like `run_shell` or
+`send_email`: the tool's name says what it does. A screen agent has one tool,
+`computer`, and every call is a coordinate. A policy can't tell "click Pay"
+from "click Cancel" without knowing what is on the screen at that spot.
+Blindfold does, because it sees the frame the model saw.
+
+Voice-driven screen agents also stream your whole desktop to whichever model
+you plug in: your password manager, your DMs, your bank tab, the notification
+that just showed a login code. Some agents have their own confirmations or
+a private mode, each built in and each different. Blindfold gives you one
+set of rules you write yourself, the same for every agent you use, and a
+record of what left the machine.
+
+## What the model sees
 
 A staged desktop with a checkout page, a terminal with an API key, a WhatsApp
 chat and a bank notification. Everything on it is fake, and anyone can rebuild
@@ -48,14 +91,6 @@ OK: 3 records, hash chain intact
 
 The demo runs the real proxy, including window blocking, OCR (RapidOCR) and
 the detectors. Only the model is a stand-in that always clicks Pay.
-
-## Why
-
-Voice-driven screen agents stream your whole desktop to whichever model you
-plug in: your password manager, your DMs, your bank tab, the notification that
-just showed a login code. The open-source agents let you choose the model, but
-none of them let you hide a window, mask a card number or see afterwards what
-left the machine. Blindfold adds that layer once, for all of them.
 
 ## How it works, and what it works with
 
@@ -473,6 +508,9 @@ Smaller follow-ups to the approval, receipt and injection work are in
 pip install -e ".[dev,rapidocr]"   # on a Mac: ".[mac,dev]"
 pytest
 ```
+
+`python scripts/demo.py` and `python scripts/demo_firewall.py` rebuild the
+images and the GIF in `docs/` from a staged screen through the real proxy.
 
 The tests render a Retina desktop with a blocked 1Password window, a Notes
 window in front of it, and a page full of secrets, then check every pixel and
