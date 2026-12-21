@@ -8,7 +8,7 @@ as caught when a mask of the matching label overlaps it with IoU >= 0.30.
 
     git clone https://github.com/screenpipe/screenleak ~/dev/screenleak
     python scripts/screenleak.py ~/dev/screenleak/image
-    python scripts/screenleak.py ~/dev/screenleak/image --detectors card,otp,api_key,email,person,phone,password,company
+    python scripts/screenleak.py ~/dev/screenleak/image --detectors card,otp,api_key,email,person,phone,password,url,address,company,repo,channel
 
 Uses Apple Vision on a Mac and RapidOCR elsewhere (pip install ".[rapidocr]").
 """
@@ -33,6 +33,7 @@ LABELS = {
     "api_key": "secret", "private_key": "secret", "password": "secret",
     "email": "private_email", "card": "private_id", "otp": "private_id",
     "person": "private_person", "phone": "private_phone", "company": "private_company",
+    "url": "private_url", "address": "private_address", "repo": "private_repo", "channel": "private_channel",
 }
 IOU = 0.30
 

@@ -20,7 +20,8 @@ from typing import Callable, Iterable
 
 @dataclass(frozen=True)
 class Hit:
-    kind: str  # "card", "otp", "api_key", "email", "private_key", "person", "phone", "password", "company"
+    kind: str  # "card", "otp", "api_key", "email", "private_key", "person", "phone", "password", "company",
+    #       "url", "address", "repo", "channel"
     start: int
     end: int
 
@@ -371,6 +372,196 @@ def find_passwords(line: str, context: str = "") -> Iterable[Hit]:
             yield Hit("password", s, s + len(tok))
 
 
+# ------------------------------------------------------------------- links
+
+# Sites whose links say nothing private: search, docs, big platforms. A link
+# to anything else (your company's wiki, an invite with a token in it) is
+# masked. Code hosts are public too, except a path naming an owner
+# ("github.com/acme/billing"), which says what you work on.
+_PUBLIC_SITES = frozenset(
+    "python mozilla w3 wikimedia stackoverflow stackexchange readthedocs rust-lang golang go "
+    "kotlinlang oracle spring apache docker kubernetes cloudflare nodejs npm typescriptlang "
+    "react reactjs vuejs angular djangoproject fastapi postgresql mysql mongodb redis "
+    "duckduckgo bing wikipedia arxiv huggingface ycombinator bbc cnn nytimes".split()
+)
+_URL_SCHEME = re.compile(r"(?<![\w.\-])(?:[a-z][a-z0-9+.\-]{1,15}://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
+_TLDS = "com|net|org|io|co|dev|ai|app|cloud|tech|biz|info|internal|corp|intranet|edu|gov"
+_BARE_HOST = re.compile(
+    rf"(?<![\w@.\-/:])((?:[a-z0-9](?:[a-z0-9\-]{{0,61}}[a-z0-9])?\.)+(?:{_TLDS}))"
+    r"(?::\d{2,5})?(?:/[^\s<>\"'`]*)?(?![\w@\-]|\.[a-z0-9])"
+)
+_URL_TAIL = ".,;:!?)]}'\"…"
+
+
+def _site(host: str) -> str:
+    """'docs.acme-corp.co.uk' -> 'acme-corp'; 'www.github.com' -> 'github'."""
+    labels = host.lower().split(".")
+    if len(labels) >= 3 and len(labels[-2]) <= 3 and len(labels[-1]) == 2:
+        return labels[-3]  # acme.co.uk
+    return labels[-2] if len(labels) >= 2 else labels[0]
+
+
+def _private_link(link: str) -> bool:
+    rest = re.sub(r"^(?:[a-z][a-z0-9+.\-]{1,15}://)?", "", link, flags=re.IGNORECASE)
+    hostport, _, path = rest.partition("/")
+    host = hostport.rsplit("@", 1)[-1].split(":")[0].lower().removeprefix("www.")
+    if not host or "." not in host and host != "localhost":
+        return "@" in hostport  # user:password@host
+    if "@" in hostport:
+        return True  # credentials in the link
+    site = _site(host)
+    if host in _CODE_HOSTS or site in {"github", "gitlab", "bitbucket"}:
+        owner = re.match(r"([A-Za-z0-9_.\-]+)/[A-Za-z0-9_.\-]+", path)
+        return bool(owner) and host.count(".") == 1 and not _public_owner(owner.group(1))
+    return site not in _PUBLIC_DOMAINS and site not in _PUBLIC_SITES
+
+
+def find_links(line: str, context: str = "") -> Iterable[Hit]:
+    """Links to sites that aren't public: "https://acme.io/welcome?token=...",
+    "db.acme-insurance.com", "postgres://app:pw@10.0.0.5/main". Links to
+    search, docs and big public sites stay readable."""
+    taken: list[tuple[int, int]] = []
+    for m in _URL_SCHEME.finditer(line):
+        link = m.group().rstrip(_URL_TAIL)
+        taken.append((m.start(), m.end()))
+        if len(link) > 8 and _private_link(link):
+            yield Hit("url", m.start(), m.start() + len(link))
+    for m in _BARE_HOST.finditer(line):
+        if any(m.start() < e and s < m.end() for s, e in taken):
+            continue
+        link = m.group().rstrip(_URL_TAIL)
+        if _private_link(link):
+            yield Hit("url", m.start(), m.start() + len(link))
+
+
+# ------------------------------------------------------------- code repos
+# Off by default (add `repo`): coding agents often need to read repo names.
+
+_REPO = re.compile(
+    r"(?<![\w.\-/~:@])([A-Za-z0-9](?:[A-Za-z0-9_.\-]*[A-Za-z0-9])?)\s?/\s?([A-Za-z0-9_][A-Za-z0-9_.\-]*[A-Za-z0-9_])(?![\w\-/]|\.[A-Za-z])"
+)
+_REPO_WORDS = re.compile(r"\b(github|gitlab|bitbucket|repo|repository|repositories|pull request|merge request|clone|fork|git)\b", re.IGNORECASE)
+_PUBLIC_OWNERS = frozenset(
+    "facebook meta torvalds rust-lang nodejs denoland vercel hashicorp pytorch tensorflow "
+    "anthropics openai huggingface tiangolo pallets psf numpy pandas-dev scikit-learn "
+    "kubernetes docker moby golang apple mozilla jetbrains vuejs sveltejs angular nestjs "
+    "spring-projects elastic grafana prometheus redis postgres sqlite".split()
+)
+
+
+def _public_owner(owner: str) -> bool:
+    o = owner.lower()
+    return o in _PUBLIC_OWNERS or o in _PUBLIC_DOMAINS or o in _PUBLIC_SITES
+
+
+_CODE_HOST_PATH = re.compile(r"(?:github\.com|gitlab\.com|bitbucket\.org)[/:]\s?([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]*[A-Za-z0-9_])")
+_NOT_OWNERS = frozenset(
+    "feature features fix bugfix hotfix release releases chore docs doc refs heads origin upstream main master "
+    "dev develop src lib app apps test tests bin usr etc var opt home tmp and or w km input i tcp read "
+    "true yes on api v1 v2 http https".split()
+)
+
+
+def find_repos(line: str, context: str = "") -> Iterable[Hit]:
+    """"owner/repo" written next to a code host or the word "repo", or as a
+    line of its own ("acme-insurance/api" in an editor's file tree)."""
+    whole = line.strip()
+    taken: list[tuple[int, int]] = []
+    for m in _CODE_HOST_PATH.finditer(line):  # github.com/acme/api, git@github.com:acme/api.git
+        if not _public_owner(m.group(1)):
+            taken.append((m.start(1), m.end(2)))
+            yield Hit("repo", m.start(1), m.end(2))
+    worded = bool(_REPO_WORDS.search(line) or _REPO_WORDS.search(context))
+    for m in _REPO.finditer(line):
+        owner, name = m.group(1), m.group(2)
+        if any(m.start() < e and s < m.end() for s, e in taken):
+            continue
+        if owner.lower() in _NOT_OWNERS or owner.isdigit() or name.isdigit():
+            continue
+        if re.fullmatch(r"[\d.]+", owner + name) or "." in owner and _site(owner) in {"github", "gitlab", "bitbucket"}:
+            continue
+        if _public_owner(owner):
+            continue  # a well-known public project: "microsoft/typescript"
+        # The line is just the repo, maybe with a site name after it, as in a
+        # browser tab: "acme/api · GitHub", "acme/api ·.."
+        alone = m.group() == whole or (whole.startswith(m.group()) and re.match(r"\s+[·•.|\-]", whole[len(m.group()):]))
+        slug = bool(re.search(r"[\-_\d]", owner)) or owner.islower()
+        if worded or (alone and slug):
+            yield Hit("repo", m.start(), m.end())
+
+
+# ---------------------------------------------------------- chat channels
+# Off by default (add `channel`): an agent working in Slack needs to see
+# which channel it is in.
+
+_CHANNEL = re.compile(r"(?<![\w&#/])#\s?([a-z0-9][a-z0-9_\-]{1,79})(?![\w\-])")
+_NOT_CHANNELS = frozenset(
+    # C and C# directives
+    "include define ifdef ifndef endif undef pragma region endregion if else elif import error warning line "
+    # channels nearly every workspace has: their names say nothing about yours
+    "general random announcements introductions help social".split()
+)
+
+
+def find_channels(line: str, context: str = "") -> Iterable[Hit]:
+    """Slack/Discord-style channel names: "#deals", "# platform". Issue
+    numbers (#434), colours (#a1b2c3) and C directives (#include) are skipped."""
+    for m in _CHANNEL.finditer(line):
+        name = m.group(1)
+        if name.isdigit() or name in _NOT_CHANNELS:
+            continue
+        if re.fullmatch(r"[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8}", name) or re.fullmatch(r"[0-9a-f]{4}", name) and re.search(r"\d", name):
+            continue  # a colour
+        if " " in m.group() and m.start() != len(line) - len(line.lstrip()):
+            continue  # "# word" only at the start of a line (a sidebar entry), not "a # b"
+        yield Hit("channel", m.start(), m.end())
+
+
+# ---------------------------------------------------------- street addresses
+
+_CAPW = r"[A-Z][A-Za-z'’.\-]*"
+_LINK_WORDS = r"(?:de|du|des|la|le|di|del|della|da|dos|van|von|der|den|y|of)"
+_STREET_TYPES = (
+    r"Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct|Place|Pl|Square|Sq|"
+    r"Terrace|Ter|Parkway|Pkwy|Highway|Hwy|Circle|Cir|Crescent|Close|Gardens|Mews|Row|Walk|Broadway|Bowery"
+)
+_ROMANCE = r"Rue|Avenue|Boulevard|Bd|Quai|Chemin|Impasse|Allée|Via|Viale|Piazza|Corso|Calle|Carrer|Avenida|Rua|Plaza|Praça|Largo|Paseo"
+_GERMANIC = r"(?:strasse|straße|str\.|gasse|platz|allee|damm|ufer|weg|laan|straat|gracht|vej|gade|gatan|vägen|veien|katu|utca|ulica)"
+_ADDR_START = re.compile(
+    # 350 Fifth Avenue / 12 Main St / 350 Bowery
+    rf"(?<![\w,.])\d{{1,5}}[A-Za-z]?\s+(?:(?:{_CAPW}|{_LINK_WORDS})\s+){{0,3}}(?:{_STREET_TYPES})\.?(?![\w])(?=\s*(?:$|[,;)]|\.(?:\s|$)))"
+    # 27 Rue de Rivoli
+    rf"|(?<![\w,.])\d{{1,5}}[A-Za-z]?,?\s+(?:{_ROMANCE})\s+(?:(?:{_CAPW}|{_LINK_WORDS})\s+){{0,3}}{_CAPW}"
+    # Via Copernico 18 / Calle Mayor 5
+    rf"|(?<![\w])(?:{_ROMANCE})\s+(?:(?:{_CAPW}|{_LINK_WORDS})\s+){{0,3}}{_CAPW},?\s+\d{{1,5}}[A-Za-z]?(?![\w])"
+    # Reichenbachstrasse 12 / Hauptstr. 5
+    rf"|(?<![\w])[A-ZÄÖÜ][a-zäöüß\-]{{2,}}{_GERMANIC}\s+\d{{1,5}}[A-Za-z]?(?![\w])"
+)
+# What may follow: ", 80469 Munich", ", New York, NY 10012", ", Paris, France"
+_ADDR_PART = re.compile(
+    rf",\s*(?:\d{{4,5}}(?:-\d{{3,4}})?\s+{_CAPW}(?:\s+{_CAPW})?"  # 80469 Munich
+    rf"|[A-Z]{{2}}\s+\d{{5}}(?:-\d{{4}})?"  # NY 10012
+    rf"|[A-Z]{{1,2}}\d[A-Z\d]?\s+\d[A-Z]{{2}}"  # SW1A 2AA
+    rf"|{_CAPW}(?<!\d)(?:\s+{_CAPW}(?![A-Za-z0-9])){{0,2}}(?:\s+\d{{4,5}}|\s+[A-Z]{{1,2}}\d[A-Z\d]?\s+\d[A-Z]{{2}})?)"  # New York / London SW1A 2AA
+)
+_NOT_PLACE = re.compile(r"^(?:Floor|Suite|Unit|Apt|Room|Building|Tel|Phone|Email|Thanks|Best|Regards)\b", re.IGNORECASE)
+
+
+def find_addresses(line: str, context: str = "") -> Iterable[Hit]:
+    """Street addresses: "350 Fifth Avenue, New York, NY 10001",
+    "Reichenbachstrasse 12, 80469 Munich, Germany", "27 Rue de Rivoli",
+    "Via Copernico 18". The city, postcode and country after the street are
+    masked with it."""
+    for m in _ADDR_START.finditer(line):
+        end = m.end()
+        for _ in range(3):
+            p = _ADDR_PART.match(line, end)
+            if not p or _NOT_PLACE.match(p.group().lstrip(", ")):
+                break
+            end = p.end()
+        yield Hit("address", m.start(), end)
+
+
 # --------------------------------------------------------- company names
 # Off by default (add `company` to detectors). Many company names are plain
 # words, so this guesses from two signals that hold up on real screens.
@@ -457,6 +648,10 @@ DETECTORS: dict[str, Callable[[str, str], Iterable[Hit]]] = {
     "phone": find_phones,
     "password": find_passwords,
     "company": find_companies,
+    "url": find_links,
+    "address": find_addresses,
+    "repo": find_repos,
+    "channel": find_channels,
 }
 
 

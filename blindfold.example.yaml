@@ -23,9 +23,14 @@ blocked_apps: []
 #   person   first name + surname from public name lists ("Sam Carter")
 #   phone    phone numbers (+1 (305) 555-0142, 020 7946 0958 next to "phone"...)
 #   password the value after "password:", "DB_PASSWORD=", "apiKey:", "client_secret ="...
+#   url      links to sites that aren't public (https://acme.io/welcome?token=...,
+#            db.acme-insurance.com, github.com/acme/billing); public sites stay readable
+#   address  street addresses with city and postcode (350 Fifth Avenue, New York, NY 10001)
 #   company  (opt-in) "Acme Corp", "Cinder Robotics", and names this screen's own
 #            email addresses and links give away (riverstone-bank.com -> "Riverstone Bank")
-detectors: [card, otp, api_key, email, person, phone, password]
+#   repo     (opt-in) owner/repo names in editors, tabs and next to "GitHub"
+#   channel  (opt-in) chat channels like #deals
+detectors: [card, otp, api_key, email, person, phone, password, url, address]
 # Names to mask wherever they show (your employer, clients), with or without `company`.
 company_names: []
 

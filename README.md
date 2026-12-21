@@ -157,7 +157,11 @@ systems) feeds these detectors:
 | `person` | a first name followed by a surname, both from public name lists (about 10,000 first names from US Social Security records, 89,000 surnames from the US Census). No model, nothing downloaded at run time. Two everyday words in a row ("Rose Gold", "Mark Read") and product names ("Claude Code") are left alone |
 | `phone` | phone numbers: international (`+44 20 7946 0958`) and North American (`(415) 555-0145`) formats anywhere, other digit groups next to "phone", "mobile", "tel"... Dates, times, IP addresses and year ranges are skipped |
 | `password` | the value after a label like `password:`, `DB_PASSWORD=`, `apiKey:`, `client_secret =`, `token: Bearer ...`, or on the line under a lone "Password" label. The label stays visible. Types and references in code (`token: string`, `os.environ[...]`) are skipped |
+| `url` | links to sites that aren't public, with their path and query: `https://acme.io/welcome?token=...`, `db.acme-insurance.com`, `postgres://app:pw@10.0.0.5/main`, and code-host links that name an owner (`https://github.com/acme/billing`). Links to search, docs and big public sites (`docs.python.org`, `github.com/microsoft/typescript`) stay readable. If your agent browses your own sites and needs to read the address bar, take `url` out |
+| `address` | street addresses with the city, postcode and country after them: `350 Fifth Avenue, New York, NY 10001`, `Lindenstrasse 12, 10969 Berlin, Germany`, `27 Rue de Rivoli, 75001 Paris`, `Via Copernico 18`, `221B Baker Street, London NW1 6XE` |
 | `company` | off unless you add it. Capitalised words before a company suffix ("Acme Corp", "Cinder Robotics"), and names the frame's own email addresses and links give away (`nadia@riverstone-bank.com` masks "Riverstone Bank" elsewhere on screen). Many company names are plain words, so this one guesses more |
+| `repo` | off unless you add it. `owner/repo` on a line of its own (an editor's file tree, a browser tab), next to "GitHub", "repo" or "clone", or after a code host. Well-known public projects (`microsoft/typescript`), branches (`feature/billing`) and paths are left alone. Off by default because an agent working in a code host usually needs to read repo names |
+| `channel` | off unless you add it. Chat channel names: `#deals`, `# platform` in a sidebar, `Message #launch-plan`. Issue numbers, colours, `#include` and the channels every workspace has (`#general`, `#random`) are left alone. Off by default because an agent working in a chat app needs to see which channel it's in |
 
 `company_names: [Acme Widgets, ...]` masks names you list wherever they show,
 whatever `detectors` says.
@@ -331,7 +335,7 @@ To try a policy on one screenshot: `blindfold mask shot.png clean.png`.
 version: 1
 presets: [password-managers, messaging, email]
 blocked_apps: [Notes]
-detectors: [card, otp, api_key, email, person, phone, password]   # add company to guess company names
+detectors: [card, otp, api_key, email, person, phone, password, url, address]   # add company, repo, channel for more
 company_names: []        # always masked: your employer, clients
 regions:
   - {name: notifications, x: -400, y: 24, width: 400, height: 180}  # negative x = from the right
@@ -375,26 +379,33 @@ box on it is caught. App blocking and fixed regions aren't part of the score.
 |---|---|---|---|
 | 0.3.0 (card, otp, api_key, email) | Apple Vision, Mac | 16% (4/25) | 0/5 |
 | 0.3.0 (card, otp, api_key, email) | RapidOCR, Linux | 12% (3/25) | 0/5 |
-| this change, default detectors | Apple Vision, Mac | not run yet | |
-| this change, default detectors | RapidOCR, Linux | 12% (3/25) | 0/5 |
-| this change, with `company` on | RapidOCR, Linux | 20% (5/25) | 0/5 |
+| default detectors now | Apple Vision, Mac | not run yet | |
+| default detectors now | RapidOCR, Linux | 12% (3/25) | 0/5 |
+| plus `company` | RapidOCR, Linux | 20% (5/25) | 0/5 |
+| every detector (plus `company`, `repo`, `channel`) | RapidOCR, Linux | 32% (8/25) | 0/5 |
 
 Boxes caught by label, RapidOCR:
 
-| Label | 0.3.0 | Default detectors now | With `company` |
+| Label | 0.3.0 | Default detectors now | Every detector |
 |---|---|---|---|
 | Person | 0/60 | 40/60 | 40/60 |
 | Email | 22/22 | 22/22 | 22/22 |
 | Phone | 0/6 | 6/6 | 6/6 |
 | Secret | 9/11 | 10/11 | 10/11 |
+| URL | 0/9 | 9/9 | 9/9 |
+| Address | 0/4 | 4/4 | 4/4 |
 | Company | 0/10 | 0/10 | 7/10 |
-| URL, repo, channel, address | 0/24 | 0/24 | 0/24 |
+| Repo | 0/6 | 0/6 | 3/6 |
+| Channel | 0/5 | 0/5 | 2/5 |
 
-The zero-leak number moves slowly because almost every screenshot with private
-data also shows a private URL, repo name, channel name or street address,
-which Blindfold doesn't detect yet, and a single missed box makes the whole
-image a leak. In mail lists the benchmark boxes a whole row while Blindfold
-masks just the name, so some names that are hidden still don't count.
+A single missed box makes the whole image a leak, so the zero-leak number
+moves slowly. With the default detectors every link and address in the
+sample is now masked, but the same screenshots also show person names the
+score doesn't count: in mail lists the benchmark boxes a whole row while
+Blindfold masks just the name (overlap just under 0.30), and a few names
+aren't in the lists. The repo and channel boxes still missed are a channel
+title in a chat header, written without `#`, and a repo name whose slash the
+OCR read as a letter.
 
 To reproduce:
 
@@ -414,10 +425,12 @@ python scripts/screenleak.py ~/dev/screenleak/image
   runs on the whole frame.
 - `person` needs both a first name and a surname it knows, written like a
   name. A first name alone ("Hi Linus"), a lowercase user name, or a surname
-  outside the US Census list is missed. Street addresses, channel names and
-  private URLs or repo names aren't detected yet.
-- If your `blindfold.yaml` lists `detectors` itself, add `person`, `phone`
-  and `password` to it to get the new detectors.
+  outside the US Census list is missed.
+- `address` knows common street formats in English, German, Dutch, Nordic,
+  French, Italian, Spanish and Portuguese. A building name with no number, or
+  a street written without a word like "Street" or "Rue", is missed.
+- If your `blindfold.yaml` lists `detectors` itself, add `person`, `phone`,
+  `password`, `url` and `address` to it to get the new detectors.
 - OCR masking is only as good as the OCR. Very small or stylised text can be
   missed, which is why app blocking comes first.
 - No WebSocket or realtime streams yet, and no live video feeds.

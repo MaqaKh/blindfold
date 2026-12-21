@@ -17,10 +17,14 @@ import yaml
 
 POLICY_VERSION = 1
 PRESETS_DIR = Path(__file__).with_name("presets")
-DETECTOR_NAMES = ("card", "otp", "api_key", "email", "person", "phone", "password", "company")
-# On unless blindfold.yaml lists its own. `company` is opt-in: many company
-# names are plain words, so it guesses more than the others.
-DEFAULT_DETECTORS = ("card", "otp", "api_key", "email", "person", "phone", "password")
+DETECTOR_NAMES = (
+    "card", "otp", "api_key", "email", "person", "phone", "password", "url", "address",
+    "company", "repo", "channel",
+)
+# On unless blindfold.yaml lists its own. `company`, `repo` and `channel` are
+# opt-in: many company names are plain words, and an agent at work in a code
+# host or a chat app often needs to read repo and channel names.
+DEFAULT_DETECTORS = ("card", "otp", "api_key", "email", "person", "phone", "password", "url", "address")
 DECISIONS = ("allow", "ask", "block")
 ACTION_KINDS = ("click", "type", "key")
 ACTION_MODES = ("flag", "ask", "block")

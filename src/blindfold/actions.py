@@ -233,7 +233,8 @@ def judge(actions: Iterable[Action], frame: FrameContext | None, risky_words: li
                         reasons.append(f"click on {line.text.strip()[:40]!r}")
                         break
         if a.kind == "type" and a.text:
-            kinds = {h.kind for h in detectors.scan(a.text, enabled_detectors)}
+            # Typing a link is how an agent gets around, so `url` only masks frames.
+            kinds = {h.kind for h in detectors.scan(a.text, [d for d in enabled_detectors if d != "url"])}
             if kinds:
                 reasons.append("typing a " + "/".join(sorted(kinds)))
         out.append(Verdict(a, reasons))

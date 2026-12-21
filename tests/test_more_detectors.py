@@ -99,7 +99,7 @@ def test_companies_from_the_frame():
 
 def test_company_detector_is_opt_in():
     assert "company" not in Policy().detectors
-    assert set(DEFAULT_DETECTORS) == {"card", "otp", "api_key", "email", "person", "phone", "password"}
+    assert set(DEFAULT_DETECTORS) == {"card", "otp", "api_key", "email", "person", "phone", "password", "url", "address"}
     lines = [OcrLine("Riverstone Bank", (0, 0, 150, 20)), OcrLine("nadia@riverstone-bank.com", (0, 30, 250, 50))]
     assert [m.kind for m in text_masks(Policy(), lines)] == ["email"]
     pol = policy_from_dict({"detectors": ["email", "company"]})
