@@ -31,8 +31,9 @@ action_rules:
 - **Every decision gets a receipt** in a signed, hash-chained log you can
   verify and replay.
 - **What the model shouldn't see never leaves.** Blocked apps are blacked
-  out and card numbers, codes, keys and emails are masked in every
-  screenshot on the way out (the black boxes in the GIF).
+  out, and card numbers, codes, keys, emails, names, phone numbers,
+  passwords, private links and addresses are masked in every screenshot on
+  the way out (the black boxes in the GIF).
 
 Blindfold is a local HTTP proxy on `localhost:7777`. No changes to your
 agent: point its model base URL at Blindfold and every screenshot and every
