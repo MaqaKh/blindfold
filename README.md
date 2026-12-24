@@ -2,7 +2,7 @@
 
 **A firewall for what your screen agent clicks.**
 
-![A screen agent clicks Pay, Blindfold asks for Touch ID and the user denies; then it blocks a typed card number and a cmd+q](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/firewall-demo.gif)
+![A screen agent clicks Pay, Blindfold asks for Touch ID and the user denies; then it blocks a typed card number and a cmd+q](https://raw.githubusercontent.com/megadjou/blindfold/main/docs/firewall-demo.gif)
 
 Your agent's model answers with `left_click [220, 672]`. On its own, that's
 just a coordinate. Blindfold reads the reply before your agent does, finds
@@ -67,11 +67,11 @@ it with `python scripts/demo.py`.
 
 **Your screen:**
 
-![A fake desktop: checkout with a test card, email and one-time code, a terminal with an API key, a WhatsApp chat and a bank notification](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/demo-before.png)
+![A fake desktop: checkout with a test card, email and one-time code, a terminal with an API key, a WhatsApp chat and a bank notification](https://raw.githubusercontent.com/megadjou/blindfold/main/docs/demo-before.png)
 
 **What the model receives through Blindfold:**
 
-![The same desktop with WhatsApp and the notification blacked out, and the card, code, key and email masked](https://raw.githubusercontent.com/MaqaKh/blindfold/main/docs/demo-after.png)
+![The same desktop with WhatsApp and the notification blacked out, and the card, code, key and email masked](https://raw.githubusercontent.com/megadjou/blindfold/main/docs/demo-after.png)
 
 The checkout still reads clearly, so the agent can finish the task. The
 WhatsApp window and the notification banner are gone. The card number,
@@ -123,7 +123,7 @@ test on a Mac, a frame came back with the whole screen blacked out.
 ## Quick start
 
 ```bash
-git clone https://github.com/MaqaKh/blindfold && cd blindfold
+git clone https://github.com/megadjou/blindfold && cd blindfold
 pip install -e ".[mac]"           # macOS: Apple Vision OCR, window positions, Touch ID
 # or: pip install -e ".[rapidocr]"  (Linux/Windows, OCR only)
 
@@ -135,7 +135,7 @@ blindfold run
 Or install the release without cloning:
 
 ```bash
-pip install "blindfold-proxy[mac] @ https://github.com/MaqaKh/blindfold/releases/download/v0.3.0/blindfold_proxy-0.3.0-py3-none-any.whl"
+pip install "blindfold-proxy[mac] @ https://github.com/megadjou/blindfold/releases/download/v0.3.0/blindfold_proxy-0.3.0-py3-none-any.whl"
 ```
 
 The package is called `blindfold-proxy`; the command is still `blindfold`.

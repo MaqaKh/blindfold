@@ -375,7 +375,7 @@ def film(cleaned: Image.Image, at: dict, steps: list[Step]) -> list[tuple[Image.
            font=font("bold", 46), anchor="mm")
     d.text((W / 2, 380), "Touch ID approvals · signed, hash-chained receipts · screenshots masked on the way out",
            fill=(139, 148, 158), font=font("sans", 26), anchor="mm")
-    d.text((W / 2, 500), "github.com/MaqaKh/blindfold", fill=(47, 129, 247), font=font("mono", 34), anchor="mm")
+    d.text((W / 2, 500), "github.com/megadjou/blindfold", fill=(47, 129, 247), font=font("mono", 34), anchor="mm")
     fm.add(im, 3800)
     return fm.frames
 
